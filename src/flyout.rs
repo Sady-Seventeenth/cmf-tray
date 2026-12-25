@@ -37,6 +37,10 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromPoint, PAINTSTRUCT, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Memory::{
+    SETPROCESSWORKINGSETSIZEEX_FLAGS, SetProcessWorkingSetSizeEx,
+};
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -1203,11 +1207,22 @@ pub fn apply_acrylic(hwnd: HWND, gradient_color: u32) {
     }
 }
 
+pub fn trim_working_set() {
+    unsafe {
+        let _ = SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+        );
+    }
+}
+
 pub struct FlyoutWindow {
     hwnd: HWND,
     owner_hwnd: HWND,
     action_msg: u32,
-    renderer: Renderer,
+    renderer: Option<Renderer>,
     dib: Option<DibBuffer>,
     scale: f32,
     state: FlyoutState,
@@ -1221,7 +1236,6 @@ pub struct FlyoutWindow {
 
 impl FlyoutWindow {
     pub fn create(owner_hwnd: HWND, action_msg: u32) -> Result<Box<Self>, String> {
-        let renderer = Renderer::new()?;
         let class_name = w!("CmfTrayFlyoutClass");
 
         unsafe {
@@ -1274,7 +1288,7 @@ impl FlyoutWindow {
                 hwnd,
                 owner_hwnd,
                 action_msg,
-                renderer,
+                renderer: None,
                 dib: None,
                 scale: 1.0,
                 state,
@@ -1302,6 +1316,7 @@ impl FlyoutWindow {
     }
 
     pub fn hide(&mut self) {
+        self.dragging_slider = false;
         self.hover = None;
         self.focus = None;
         self.tracking_leave = false;
@@ -1311,6 +1326,10 @@ impl FlyoutWindow {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         }
+        // Release software D2D/WARP target and DIB backing buffer while hidden
+        self.dib = None;
+        self.renderer = None;
+        trim_working_set();
     }
 
     pub fn redraw(&mut self) {
@@ -1418,9 +1437,13 @@ impl FlyoutWindow {
         let Some(ref dib) = self.dib else {
             return;
         };
-        self.hits = self
-            .renderer
-            .draw_into(dib, self.scale, &self.state, self.hover, self.focus);
+        if self.renderer.is_none() {
+            self.renderer = Renderer::new().ok();
+        }
+        let Some(ref renderer) = self.renderer else {
+            return;
+        };
+        self.hits = renderer.draw_into(dib, self.scale, &self.state, self.hover, self.focus);
     }
 
     fn post_action(&self, action: usize) {
@@ -1483,7 +1506,9 @@ impl FlyoutWindow {
         match msg {
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_PAINT => {
-                self.render_dib();
+                if unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+                    self.render_dib();
+                }
                 unsafe {
                     let mut ps = PAINTSTRUCT::default();
                     let hdc = BeginPaint(self.hwnd, &mut ps);
@@ -1496,14 +1521,7 @@ impl FlyoutWindow {
             }
             WM_ACTIVATE => {
                 if (wparam.0 & 0xFFFF) == WA_INACTIVE as usize {
-                    self.dragging_slider = false;
-                    self.hover = None;
-                    self.focus = None;
-                    self.tracking_leave = false;
-                    self.last_hide = Some(Instant::now());
-                    unsafe {
-                        let _ = ShowWindow(self.hwnd, SW_HIDE);
-                    }
+                    self.hide();
                 }
                 Some(LRESULT(0))
             }

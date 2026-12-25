@@ -550,7 +550,7 @@ pub struct ContextMenu {
     hwnd: HWND,
     owner_hwnd: HWND,
     action_msg: u32,
-    renderer: MenuRenderer,
+    renderer: Option<MenuRenderer>,
     dib: Option<DibBuffer>,
     scale: f32,
     state: ContextMenuState,
@@ -562,7 +562,6 @@ pub struct ContextMenu {
 
 impl ContextMenu {
     pub fn create(owner_hwnd: HWND, action_msg: u32) -> Result<Box<Self>, String> {
-        let renderer = MenuRenderer::new()?;
         let class_name = w!("CmfTrayContextMenuClass");
         unsafe {
             let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -614,7 +613,7 @@ impl ContextMenu {
                 hwnd,
                 owner_hwnd,
                 action_msg,
-                renderer,
+                renderer: None,
                 dib: None,
                 scale: 1.0,
                 state,
@@ -638,6 +637,10 @@ impl ContextMenu {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         }
+        // Release software D2D/WARP target and DIB backing buffer while hidden
+        self.dib = None;
+        self.renderer = None;
+        crate::flyout::trim_working_set();
     }
 
     pub fn show_at_cursor(&mut self, state: ContextMenuState) {
@@ -709,9 +712,13 @@ impl ContextMenu {
         let Some(ref dib) = self.dib else {
             return;
         };
-        self.hits = self
-            .renderer
-            .draw_into(dib, self.scale, &self.state, self.hover_cmd, self.kb_cmd);
+        if self.renderer.is_none() {
+            self.renderer = MenuRenderer::new().ok();
+        }
+        let Some(ref renderer) = self.renderer else {
+            return;
+        };
+        self.hits = renderer.draw_into(dib, self.scale, &self.state, self.hover_cmd, self.kb_cmd);
     }
 
     fn enabled_order(&self) -> Vec<usize> {
@@ -733,7 +740,9 @@ impl ContextMenu {
         match msg {
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_PAINT => {
-                self.render_dib();
+                if unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+                    self.render_dib();
+                }
                 unsafe {
                     let mut ps = PAINTSTRUCT::default();
                     let hdc = BeginPaint(self.hwnd, &mut ps);

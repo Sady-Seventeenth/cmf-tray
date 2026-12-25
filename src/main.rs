@@ -630,6 +630,7 @@ fn main() {
     let initial_theme = theme_cache.extract();
     flyout.set_theme(initial_theme);
     flyout.state_mut().phone_audio = audio::is_muted();
+    flyout::trim_working_set();
 
     let mut app = Box::new(App {
         hwnd,

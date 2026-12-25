@@ -723,11 +723,14 @@ pub fn pick_device(owner: HWND, items: &[Candidate], theme: Theme) -> Option<Can
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
 
-        if state.confirmed {
+        let result = if state.confirmed {
             items.get(state.selected).cloned()
         } else {
             None
-        }
+        };
+        drop(state);
+        crate::flyout::trim_working_set();
+        result
     }
 }
 
