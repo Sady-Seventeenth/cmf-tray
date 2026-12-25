@@ -17,9 +17,11 @@ pub struct TrayIcons {
 
 impl TrayIcons {
     pub fn create(size: i32) -> Result<Self, String> {
-        let factor = (size.max(16) / 16) as u32;
-        let connected = hicon_from_sprite(&sprites::tray_connected(), factor)?;
-        let disconnected = hicon_from_sprite(&sprites::tray_disconnected(), factor)?;
+        let conn_sp = sprites::tray_connected();
+        let disc_sp = sprites::tray_disconnected();
+        let factor = ((size.max(16) as u32) / conn_sp.w.max(1)).max(1);
+        let connected = hicon_from_sprite(&conn_sp, factor)?;
+        let disconnected = hicon_from_sprite(&disc_sp, factor)?;
         Ok(Self {
             connected,
             disconnected,

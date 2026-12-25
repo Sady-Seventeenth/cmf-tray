@@ -184,44 +184,60 @@ const GRID_CAT_PHONE: &[&str] = &[
     "........SSBBBBSS....",
 ];
 
-// 3. Tray icon: connected (16x16, cat wearing big Nothing Headphone (1)-style over-ear headphones)
+// 3. Tray icon: connected (24x24, happy :3 cat wearing big Nothing Headphone (1)-style over-ear headphones)
 const GRID_TRAY_CONNECTED: &[&str] = &[
-    "....lLLLLLLl....",
-    "..lLWWWWWWWWLl..",
-    ".lLSBeSSSSSeBSl.",
-    ".lLBErBRRBrEBLl.",
-    ".lLBBrBRRBrBBLl.",
-    "lLWBBbBRRBbBBWLl",
-    "lKDWAAWbbWAAWDRl",
-    "lSDWaPWbbWPaWDSl",
-    "lKDWWBBBBBBWWDKl",
-    "lKDBBbBNNBbBBDKl",
-    "lLDBBBFFFFBBBDLl",
-    ".lDBBFBBBBFBBDl.",
-    ".lDSBBBBBBBBSDl.",
-    "....SSBBBBSS....",
-    ".....SSSSSS.....",
-    "................",
+    "........................",
+    "......lLLLLLLLLLLl......",
+    "....lLWWWWWWWWWWWWLl....",
+    "...lLWl..........lWLl...",
+    "..lLWl..SS....SS..lWLl..",
+    "..lLl..SBeS..SeBS..lLl..",
+    "..lLl.SBEeS..SeEBS.lLl..",
+    "..lLl.SBEbSSSSbEBS.lLl..",
+    ".lLLl.SBBrBRRBrBBS.lLLl.",
+    "lLWWLKSBBrBRRBrBBSKLWWLl",
+    "lWLLDKBBBbBRRBbBBBKDLWLl",
+    "lWKSDBBWAaWbbWaAWBBDSRWl",
+    "lWKKDBBWaPWbbWPaWBBDKKWl",
+    "lWSSDBBWaPWbbWPaWBBDSSWl",
+    "lWKKDBBBWWbbbbWWBBBDKKWl",
+    "lWKSDBBBBBbNNbBBBBBDSKWl",
+    "lWLLDBBBBBBBBBBBBBBDLLWl",
+    "lLWWDBBBBWBWWBWBBBBDWWLl",
+    "lLLLDBBBBBWBBWBBBBBDLLLl",
+    ".lLLDSBBBBBBBBBBBBSDLLl.",
+    "..ll..SSBBBBBBBBSS..ll..",
+    "........SSBBBBSS........",
+    "..........SSSS..........",
+    "........................",
 ];
 
-// 4. Tray icon: disconnected (16x16, muted gray sleepy cat wearing big muted Nothing headphones)
+// 4. Tray icon: disconnected (24x24, peaceful sleepy cat wearing big muted Nothing headphones)
 const GRID_TRAY_DISCONNECTED: &[&str] = &[
-    "....gMMMMMMg....",
-    "..gMGGGGGGGGMg..",
-    ".gMgMGggggGMgMg.",
-    ".gGgMGGGGGGMGgG.",
-    ".gGGGGGGGGGGGGg.",
-    "gMGGGGgMMgGGGGMg",
-    "gGbGGGGGGGGGGbGg",
-    "gGbGgggGGgggGbGg",
-    "gGbGGGGGGGGGGbGg",
-    "gGbGGGGMMGGGGbGg",
-    "gMbGGGGGGGGGGbMg",
-    ".gbGGGGGGGGGGbg.",
-    ".ggGGGGGGGGGGgg.",
-    "....ggGGGGgg....",
-    ".....gggggg.....",
-    "................",
+    "........................",
+    "......gMMMMMMMMMMg......",
+    "....gMGGGGGGGGGGGGMg....",
+    "...gMGg..........gGMg...",
+    "..gMGg..gg....gg..gGMg..",
+    "..gGg..gMGg..gGMg..gGg..",
+    "..gGg.gMMGg..gGMMg.gGg..",
+    "..gGg.gMGggggggGMg.gGg..",
+    ".gMMg.gGGGGGGGGGGg.gMMg.",
+    "gMGGgbgGGGGGGGGGGgbgGGMg",
+    "gMGGgbGGGGGGGGGGGGbgGGMg",
+    "gMgGgbGGGGGGGGGGGGbgGgMg",
+    "gMgggbGGgggGGgggGGbgggMg",
+    "gMGGgbGGGGGGGGGGGGbgGGMg",
+    "gMgggbGGGGGGGGGGGGbgggMg",
+    "gMgGgbGGGGGMMGGGGGbgGgMg",
+    "gMGGgbGGGGGGGGGGGGbgGGMg",
+    "gMGGgbGGGGgGGgGGGGbgGGMg",
+    "gGGGgbGGGGggggGGGGbgGGGg",
+    ".gGGgbGGGGGGGGGGGGbgGGg.",
+    "..gg..ggGGGGGGGGgg..gg..",
+    "........ggGGGGgg........",
+    "..........gggg..........",
+    "........................",
 ];
 
 // 5. App icon portrait (32x32, matching girlfriend's drawing inside warm olive-charcoal squircle)
@@ -269,11 +285,11 @@ pub fn cat_phone() -> Sprite {
 }
 
 pub fn tray_connected() -> Sprite {
-    decode_grid(GRID_TRAY_CONNECTED, 16, 16)
+    decode_grid(GRID_TRAY_CONNECTED, 24, 24)
 }
 
 pub fn tray_disconnected() -> Sprite {
-    decode_grid(GRID_TRAY_DISCONNECTED, 16, 16)
+    decode_grid(GRID_TRAY_DISCONNECTED, 24, 24)
 }
 
 pub fn app_icon() -> Sprite {
@@ -381,19 +397,47 @@ pub fn write_png_file(path: &str, w: u32, h: u32, bgra_straight: &[u8]) -> Resul
     std::fs::write(path, bytes).map_err(|e| format!("write {path}: {e}"))
 }
 
+/// Downscales a 32x32 straight BGRA sprite to 16x16 using simple 2x2 box averaging.
+fn downscale_2x_bgra_straight(sp: &Sprite) -> (u32, u32, Vec<u8>) {
+    let nw = sp.w / 2;
+    let nh = sp.h / 2;
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        for x in 0..nw {
+            let mut sum = [0u32; 4];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let si = (((y * 2 + dy) * sp.w + (x * 2 + dx)) as usize) * 4;
+                    for c in 0..4 {
+                        sum[c] += u32::from(sp.bgra_straight[si + c]);
+                    }
+                }
+            }
+            let di = ((y * nw + x) as usize) * 4;
+            for c in 0..4 {
+                out[di + c] = (sum[c] / 4) as u8;
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
 /// Exports a multi-resolution PNG-compressed Windows `.ico` file from our pixel-art cat sprites.
-/// Sizes: 16x16 (tray connected), 32x32 (portrait 1x), 64x64 (portrait 2x), 256x256 (portrait 8x).
+/// Sizes: 16x16 (portrait downscaled), 24x24 (tray connected), 32x32 (portrait 1x),
+/// 64x64 (portrait 2x), 256x256 (portrait 8x).
 pub fn export_app_ico(path: &str) -> Result<(), String> {
     let tray = tray_connected();
     let portrait = app_icon();
 
-    let (w16, h16, px16) = tray.upscale_bgra_straight(1);
+    let (w16, h16, px16) = downscale_2x_bgra_straight(&portrait);
+    let (w24, h24, px24) = tray.upscale_bgra_straight(1);
     let (w32, h32, px32) = portrait.upscale_bgra_straight(1);
     let (w64, h64, px64) = portrait.upscale_bgra_straight(2);
     let (w256, h256, px256) = portrait.upscale_bgra_straight(8);
 
     let entries = [
         (w16, h16, encode_png_bytes(w16, h16, &px16)?),
+        (w24, h24, encode_png_bytes(w24, h24, &px24)?),
         (w32, h32, encode_png_bytes(w32, h32, &px32)?),
         (w64, h64, encode_png_bytes(w64, h64, &px64)?),
         (w256, h256, encode_png_bytes(w256, h256, &px256)?),
@@ -425,9 +469,10 @@ pub fn export_app_ico(path: &str) -> Result<(), String> {
     std::fs::write(path, ico).map_err(|e| format!("write ico {path}: {e}"))
 }
 
-/// Renders a visual sprite sheet of all 5 cat pixel-art sprites on both dark and light backgrounds.
+/// Renders a visual sprite sheet of all 5 cat pixel-art sprites (plus real 1x tray scale)
+/// on both dark and light backgrounds.
 pub fn render_icons_preview_png(out_path: &str) -> Result<(), String> {
-    let cw: u32 = 540;
+    let cw: u32 = 620;
     let ch: u32 = 240;
     let mut canvas = vec![0u8; (cw * ch * 4) as usize];
 
@@ -481,10 +526,13 @@ pub fn render_icons_preview_png(out_path: &str) -> Result<(), String> {
 
     let list = [
         (cat_pc(), 20u32, 4u32),
-        (cat_phone(), 120u32, 4u32),
-        (tray_connected(), 225u32, 4u32),
-        (tray_disconnected(), 315u32, 4u32),
-        (app_icon(), 410u32, 3u32),
+        (cat_phone(), 118u32, 4u32),
+        (tray_connected(), 220u32, 3u32),
+        (tray_disconnected(), 308u32, 3u32),
+        (app_icon(), 400u32, 3u32),
+        // Real 1x (24x24) tray icon preview
+        (tray_connected(), 524u32, 1u32),
+        (tray_disconnected(), 564u32, 1u32),
     ];
 
     for (sp, x, sc) in &list {
@@ -507,8 +555,8 @@ mod tests {
         let cases = [
             (cat_pc(), 20, 16),
             (cat_phone(), 20, 16),
-            (tray_connected(), 16, 16),
-            (tray_disconnected(), 16, 16),
+            (tray_connected(), 24, 24),
+            (tray_disconnected(), 24, 24),
             (app_icon(), 32, 32),
         ];
         for (sp, ew, eh) in cases {
