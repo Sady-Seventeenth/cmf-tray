@@ -43,7 +43,7 @@ use windows_numerics::Vector2;
 use crate::flyout::{DibBuffer, apply_acrylic, rgb_f, rgba_f};
 use crate::theme::Theme;
 use crate::tray::{
-    CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT,
+    CMD_AUTOSTART, CMD_CHECK_UPDATES, CMD_CHOOSE_DEVICE, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT,
 };
 
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
@@ -56,8 +56,8 @@ const SEP_H: f32 = 8.0;
 // 4px grid height sum:
 // pad(8) + status(24) + sep(8)
 // + open(28) + reconnect(28) + choose(28) + sep(8)
-// + autostart(28) + quit(28) + pad(8) = 196.0
-const MENU_DIP_H: f32 = 196.0;
+// + updates(28) + autostart(28) + quit(28) + pad(8) = 224.0
+const MENU_DIP_H: f32 = 224.0;
 
 #[derive(Clone, Copy)]
 struct MenuHit {
@@ -80,6 +80,7 @@ pub struct ContextMenuState {
     pub connected: bool,
     pub device_name: String,
     pub autostart: bool,
+    pub checking_updates: bool,
     pub theme: Theme,
 }
 
@@ -89,6 +90,7 @@ impl Default for ContextMenuState {
             connected: false,
             device_name: "CMF Buds".to_string(),
             autostart: false,
+            checking_updates: false,
             theme: Theme::default(),
         }
     }
@@ -312,8 +314,13 @@ impl MenuRenderer {
             draw_sep(&mut y);
 
             // 2. Utility items (28 DIP)
-            let mut draw_item =
-                |cy: &mut f32, cmd: usize, label: &str, right_mark: Option<&str>, is_quit: bool| {
+            let draw_item =
+                |out_hits: &mut Vec<MenuHit>,
+                 cy: &mut f32,
+                 cmd: usize,
+                 label: &str,
+                 right_mark: Option<&str>,
+                 is_quit: bool| {
                     if hover_cmd == Some(cmd) {
                         draw_row_bg(
                             il,
@@ -326,7 +333,7 @@ impl MenuRenderer {
                     if kb_cmd == Some(cmd) {
                         draw_focus_rect(il, *cy, ir, *cy + ROW_H, 6.0);
                     }
-                    hits.push(MenuHit {
+                    out_hits.push(MenuHit {
                         l: il,
                         t: *cy,
                         r: ir,
@@ -353,8 +360,9 @@ impl MenuRenderer {
                     *cy += ROW_H;
                 };
 
-            draw_item(&mut y, CMD_OPEN_PANEL, "Открыть панель", None, false);
+            draw_item(&mut hits, &mut y, CMD_OPEN_PANEL, "Открыть панель", None, false);
             draw_item(
+                &mut hits,
                 &mut y,
                 CMD_RECONNECT,
                 if st.connected {
@@ -365,16 +373,64 @@ impl MenuRenderer {
                 None,
                 false,
             );
-            draw_item(&mut y, CMD_CHOOSE_DEVICE, "Выбрать устройство…", None, false);
+            draw_item(&mut hits, &mut y, CMD_CHOOSE_DEVICE, "Выбрать устройство…", None, false);
             draw_sep(&mut y);
+
+            // Check for updates row (shows muted current version on the right)
+            let upd_enabled = !st.checking_updates;
+            if upd_enabled && hover_cmd == Some(CMD_CHECK_UPDATES) {
+                draw_row_bg(il, y, ir, y + ROW_H, &b_hover);
+            }
+            if upd_enabled && kb_cmd == Some(CMD_CHECK_UPDATES) {
+                draw_focus_rect(il, y, ir, y + ROW_H, 6.0);
+            }
+            hits.push(MenuHit {
+                l: il,
+                t: y,
+                r: ir,
+                b: y + ROW_H,
+                cmd: CMD_CHECK_UPDATES,
+                enabled: upd_enabled,
+            });
+            let upd_rc = D2D_RECT_F {
+                left: il + 8.0,
+                top: y,
+                right: ir - 44.0,
+                bottom: y + ROW_H,
+            };
+            self.draw_text(
+                if st.checking_updates {
+                    "Проверка обновлений…"
+                } else {
+                    "Проверить обновления"
+                },
+                &self.fmt_item,
+                &upd_rc,
+                if upd_enabled { &b_white } else { &b_muted },
+            );
+            let ver_rc = D2D_RECT_F {
+                left: ir - 46.0,
+                top: y,
+                right: ir - 8.0,
+                bottom: y + ROW_H,
+            };
+            self.draw_text(
+                concat!("v", env!("CARGO_PKG_VERSION")),
+                &self.fmt_right,
+                &ver_rc,
+                &b_muted,
+            );
+            y += ROW_H;
+
             draw_item(
+                &mut hits,
                 &mut y,
                 CMD_AUTOSTART,
                 "Автозапуск с Windows",
                 if st.autostart { Some("✓") } else { None },
                 false,
             );
-            draw_item(&mut y, CMD_QUIT, "Выход", None, true);
+            draw_item(&mut hits, &mut y, CMD_QUIT, "Выход", None, true);
 
             let _ = self.rt.EndDraw(None, None);
         }
@@ -782,6 +838,7 @@ pub fn render_menu_preview_png(out_path: &str) -> Result<(), String> {
         connected: true,
         device_name: "CMF Buds Pro 2".to_string(),
         autostart: true,
+        checking_updates: false,
         theme: theme_cache.extract(),
     };
     let _ = renderer.draw_into(&dib, scale, &st, Some(CMD_OPEN_PANEL), None);

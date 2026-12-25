@@ -1,4 +1,4 @@
-# CMF Tray (Enhanced Edition)
+# CMF Tray v2.0 (Rust Edition)
 
 [🇷🇺 Описание на русском](#-описание-на-русском) | [🇬🇧 English Description](#-english-description)
 
@@ -6,82 +6,93 @@
 
 ## 🇷🇺 Описание на русском
 
-Компактная утилита для системного трея Windows для полноценного управления наушниками **CMF by Nothing** (CMF Buds, Buds Pro, Buds Pro 2, Nothing Ear и др.) без необходимости открывать мобильное приложение. 
+Сверхлёгкая нативная утилита для системного трея Windows для управления наушниками **CMF by Nothing / Nothing** (CMF Buds, Buds Pro, Buds Pro 2, Nothing Ear и др.) без мобильного приложения.
 
-Приложение подключается напрямую по Bluetooth к каналу управления наушников (RFCOMM), аналогично официальному приложению Nothing X.
+Версия **2.0** полностью переписана с C# (.NET 8 + WPF + WinForms) на чистый **Rust + Win32 API + Direct2D + DirectWrite + WinHTTP** без сторонних рантаймов и фреймворков.
 
-### ✨ Возможности и улучшения в этом форке:
+| Параметр | v1.1 (C# / .NET 8) | v2.0 (Rust / Win32 + D2D) |
+|---|---:|---:|
+| Размер `CmfTray.exe` | ~68,5 МБ | **~355 КБ** |
+| ОЗУ в простое (Private) | ~71–107 МБ | **~2,2 МБ** |
+| ОЗУ в простое (Working Set) | ~111 МБ | **~4,8 МБ** |
+| Нагрузка на CPU в простое | 0% | **0%** |
 
-- 🌐 **Полная русская локализация**: весь интерфейс всплывающей карточки, системные подсказки и контекстное меню трея переведены на русский язык.
-- 🔀 **Мгновенное переключение звука (Dual Connection)**: 
-  - Решает проблему, когда при одновременном подключении к ноутбуку и телефону фоновый звук с компьютера (игра, видео, браузер) не даёт наушникам воспроизвести звук с телефона.
-  - По нажатию кнопки `📱 Отдать звук телефону` компьютерный звук мгновенно глушится на системном уровне, и наушники гладко переходят на воспроизведение с телефона.
-  - По нажатию `💻 Вернуть звук на ноутбук` звук мгновенно возвращается.
-  - Текущий источник звука наглядно отображается иконками: `Источник звука: 💻` или `Источник звука: 📱`.
-- 🎨 **Адаптивный интерфейс под обои (Material You)**:
-  - Приложение автоматически анализирует текущие обои рабочего стола (или системный акцентный цвет Windows) и окрашивает плашку и элементы управления в гармоничный акриловый оттенок с размытием.
-- ⚡ **Режим низкой задержки (Low-Lag / Gaming Mode)**:
-  - Быстрое включение и выключение режима с низкой задержкой прямо из контекстного меню с отображением статуса галочкой `✓`.
-- 🔋 **Мониторинг батареи и оповещения**:
-  - Раздельный показ уровня заряда для левого наушника, правого наушника и кейса.
-  - Всплывающее уведомление Windows, когда любой из наушников разряжается до 20% (напоминание убрать в кейс).
-  - Опрос заряда оптимизирован до одного раза в 5 минут, чтобы не нагружать процессор и не сажать батарею наушников.
-- 🔍 **Умное автоподключение**:
-  - При запуске приложение само находит спаренные наушники CMF/Nothing с приоритетом над смартфонами и подключается без необходимости прописывать серийные номера или MAC-адреса. Работает на любом ПК из коробки.
-- 🖼️ **Фирменная иконка CMF**:
-  - В исполняемый файл встроена качественная векторная иконка в фирменном оранжевом стиле CMF by Nothing (поддерживает все размеры от 16x16 до 256x256 в Windows 11).
+### ✨ Возможности
+
+- **Пиксельная графика и иконка в стиле Nothing**:
+  - Иконка в трее — улыбающийся пиксельный кот (`24×24`) в больших полноразмерных наушниках в стиле **Nothing Headphone (1)** (активное и спящее отключённое состояния, чёткие контуры для светлой и тёмной панели задач).
+  - Спрайты кота за ноутбуком и со смартфоном для переключателя источника звука.
+- **Компактная LMB-панель (`344 × 288 DIP`)**:
+  - Раздельный заряд **L / R / Кейс** с табличными цифрами (`tnum`), векторной молнией зарядки и предупреждением при `≤ 20%`.
+  - **Переключение звука (Dual Connection)**: мгновенно глушит/возвращает звук ПК, чтобы наушники сразу перешли на телефон и обратно.
+  - **Управление шумом**: Шумоподавление / Прозрачность / Выкл.
+  - **Ультра бас**: тумблер + 5-ступенчатый слайдер с числовой индикацией.
+  - **Низкая задержка**: удобный тумблер прямо внизу основной панели.
+  - Поддержка клавиатуры (`Tab` / `Shift+Tab`, `←`/`→`, `Enter`/`Space`, `Esc`) и hover-подсветки.
+- **Адаптивная тема под обои с контрастом WCAG 2.2 AA**:
+  - Сжимает обои до `48×48` через WIC (с кэшированием по пути и mtime), подбирает акцент и автоматически проверяет контраст текста кнопок `≥ 4.5:1`.
+- **Чистое служебное ПКМ-меню (`236 × 224 DIP`)**:
+  - Статус подключения, `Открыть панель`, `Переподключить`, `Выбрать устройство…`, **`Проверить обновления`**, `Автозапуск с Windows`, `Выход`.
+- **Автообновление в 1 клик**:
+  - Ручная проверка последнего релиза на GitHub через нативный `WinHTTP` (HTTPS, проверка доверенных доменов GitHub), безопасная подмена `.exe` и чистый перезапуск.
+- **Тёмный Direct2D-диалог выбора устройства** с поддержкой Per-Monitor DPI (корректная работа на связке 2.5K + FullHD мониторов).
+- **Минимальное потребление ОЗУ**:
+  - Программный Direct2D/WARP-рендерер и DIB-буферы создаются лениво только на время открытия окна, освобождаются при скрытии и сбрасываются через `SetProcessWorkingSetSizeEx`.
+- **Умное автоподключение** без зашитых MAC-адресов и серийных номеров (работает на любом ПК из коробки).
 
 ---
 
 ### 🚀 Скачать и запустить
 
-1. Перейдите на страницу **[Releases](../../releases)** и скачайте файл `CmfTray.exe`.
-2. Запустите его (при первом запуске Windows SmartScreen может показать предупреждение — нажмите *«Подробнее»* → *«Выполнить в любом случае»*).
-3. В правом нижнем углу появится значок наушников:
-   - **Левый клик** — открыть компактную панель управления (шумоподавление, бас, батарея, переключатель звука).
-   - **Правый клик** — контекстное меню с режимами, низкой задержкой и выходом.
-   - Опция **«Запускать вместе с Windows»** позволяет настроить автозапуск при входе в систему.
+1. Перейдите в **[Releases](../../releases)** и скачайте `CmfTray.exe` (около 355 КБ).
+2. Запустите файл (при первом запуске Windows SmartScreen может показать предупреждение — нажмите *«Подробнее»* → *«Выполнить в любом случае»*).
+3. Управление:
+   - **ЛКМ по иконке** — открыть панель управления наушниками.
+   - **ПКМ по иконке** — служебное меню (включая проверку обновлений и автозапуск).
 
 ---
 
 ### 🛠️ Сборка из исходников
 
-Требуется **.NET 8 SDK**:
+Требуется **Rust** (stable, `x86_64-pc-windows-msvc`) и Build Tools для Visual Studio (C++):
 
 ```bash
-# Обычная сборка
-dotnet build -c Release
+# Запуск модульных тестов
+cargo test
 
-# Сборка в единый автономный exe-файл без внешних зависимостей
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+# Сборка компактного release-бинарника (LTO + strip + opt-level="s")
+cargo build --release
 ```
+
+Готовый файл появится в `target/release/CmfTray.exe`.
 
 ---
 
 ## 🇬🇧 English Description
 
-A lightweight Windows tray app to control **CMF / Nothing earbuds** — noise control, Ultra bass, battery, low-latency gaming mode, and dual-connection audio switching — right from your taskbar without using the phone app.
+An ultra-lightweight native Windows tray app to control **CMF / Nothing earbuds** — noise control, Ultra Bass, Low Latency gaming mode, L/R/Case battery, dual-connection audio switching, and 1-click GitHub self-updates — right from your taskbar.
 
-> Unofficial. Not affiliated with, or endorsed by, Nothing. Protocol reverse-engineered by the community (radiance-project/ear-web, bharadwaj-raju).
+Version **2.0** is a complete rewrite from C# (.NET 8) to pure **Rust + Win32 API + Direct2D + DirectWrite + WinHTTP** (~355 KB executable, ~2.2 MB idle private RAM).
 
-### Features & Improvements in this Fork
+> Unofficial. Not affiliated with, or endorsed by, Nothing. Protocol reverse-engineered by the community (`radiance-project/ear-web`, `bharadwaj-raju`).
 
-- 🌐 **Russian Localization**: Entire UI, system tray menus, and popups translated into Russian.
-- 🔀 **Dual-Connection Audio Switch**: Seamlessly switch the active audio stream between PC and smartphone (`💻` / `📱`) directly from the panel or tray menu without disconnecting Bluetooth.
-- 🎨 **Adaptive Wallpaper Palette (Material You)**: Dynamically extracts current desktop wallpaper / Windows accent colors with fluent acrylic blur.
-- ⚡ **Low-Latency Mode**: Quick toggle for gaming / low-lag mode with real-time checkmark indicator in tray menu.
-- 🔋 **Battery Monitoring & Alerts**:
-  - Separate battery readings for Left earbud, Right earbud, and Case.
-  - Windows toast warning when either earbud battery drops to $\le$ 20%.
-  - Optimized 5-minute background polling to conserve PC and earbud battery.
-- 🔍 **Smart Auto-Connect**: Automatically prioritizes paired CMF/Nothing earbuds on any machine without hardcoded MAC addresses or device IDs.
-- 🖼️ **Custom App Icon**: Includes custom multi-resolution Windows application icon in CMF signature style.
+### Highlights
 
-### Download & Run
+- **Native Rust Performance**: Zero runtime dependencies, ~355 KB single binary, ~2.2 MB idle private RAM, lazy D2D/WARP teardown + `SetProcessWorkingSetSizeEx` trimming on hide, 0% idle CPU.
+- **Pixel-Art Cat Icons**: Native `24×24` happy pixel-art cat wearing Nothing Headphone (1)-style over-ear headphones in the system tray (sharp on both dark and light taskbars) plus laptop/phone cat sprites for audio switching.
+- **Compact LMB Flyout (`344 × 288 DIP`)**: L/R/Case battery with tabular numerals and vector charging bolt, low-battery warning (`≤ 20%`), Dual Connection audio switch, ANC / Transparency / Off, Ultra Bass toggle + 5-step slider, and inline Low Latency toggle with full keyboard navigation.
+- **WCAG 2.2 AA Wallpaper Theme**: Downscales wallpaper to `48×48` via WIC (cached by path + mtime) and enforces `≥ 4.5:1` contrast ratio on accent buttons.
+- **Clean Utility RMB Menu (`236 × 224 DIP`)**: Status, Open Panel, Reconnect, Choose Device (custom dark Direct2D + Acrylic picker), **Check for Updates** (1-click WinHTTP GitHub Releases self-updater), Start with Windows, and Quit.
+- **Multi-Monitor DPI Safe**: PerMonitorV2 positioning above the taskbar on the active display.
 
-1. Download `CmfTray.exe` from **[Releases](../../releases)**.
-2. Run it (click *More info → Run anyway* if Windows SmartScreen pops up).
-3. **Left-click** tray icon to open the flyout card; **Right-click** for menu.
+### Build from Source
+
+Requires **Rust** (`stable-x86_64-pc-windows-msvc`) and MSVC build tools:
+
+```bash
+cargo test
+cargo build --release
+```
 
 ### License
 

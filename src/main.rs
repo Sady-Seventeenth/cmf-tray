@@ -10,6 +10,7 @@ mod protocol;
 mod sprites;
 mod theme;
 mod tray;
+mod updater;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+    WPARAM,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -41,14 +43,17 @@ use menu::{ContextMenu, ContextMenuState};
 use protocol::{AncMode, BatteryState, MAX_BASS_LEVEL};
 use theme::ThemeCache;
 use tray::{
-    CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT, TrayIcon,
+    CMD_AUTOSTART, CMD_CHECK_UPDATES, CMD_CHOOSE_DEVICE, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT,
+    TrayIcon,
 };
+use updater::UpdateEvent;
 
 // Custom window messages
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_BT_EVENT: u32 = WM_APP + 2;
 const WM_APP_FLYOUT_ACTION: u32 = WM_APP + 3;
 const WM_APP_MENU_ACTION: u32 = WM_APP + 4;
+const WM_APP_UPDATE_EVENT: u32 = WM_APP + 5;
 
 // Win32 Timer IDs
 const TIMER_BATTERY: usize = 1; // 5 minutes
@@ -67,6 +72,9 @@ struct App {
     events: Arc<Mutex<VecDeque<BtEvent>>>,
     theme_cache: ThemeCache,
     connecting: Arc<AtomicBool>,
+    updating: Arc<AtomicBool>,
+    update_events: Arc<Mutex<VecDeque<UpdateEvent>>>,
+    mutex: Option<HANDLE>,
 
     device: Option<Candidate>,
     battery: BatteryState,
@@ -383,6 +391,19 @@ impl App {
                 self.begin_auto_connect();
             }
             CMD_CHOOSE_DEVICE => self.choose_device(),
+            CMD_CHECK_UPDATES => {
+                if self.updating.swap(true, Ordering::AcqRel) {
+                    self.tray
+                        .notify("CMF Tray", "Проверка обновлений уже выполняется…", false);
+                    return;
+                }
+                updater::spawn_update_check(
+                    self.hwnd.0 as isize,
+                    WM_APP_UPDATE_EVENT,
+                    Arc::clone(&self.update_events),
+                    Arc::clone(&self.updating),
+                );
+            }
             CMD_AUTOSTART => tray::set_autostart(!tray::is_autostart()),
             CMD_QUIT => {
                 self.client.disconnect();
@@ -392,6 +413,61 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn drain_update_events(&mut self) {
+        let drained: Vec<UpdateEvent> = self
+            .update_events
+            .lock()
+            .map(|mut q| q.drain(..).collect())
+            .unwrap_or_default();
+
+        for ev in drained {
+            match ev {
+                UpdateEvent::UpToDate(v) => {
+                    self.tray.notify(
+                        "CMF Tray",
+                        &format!("Установлена последняя версия (v{v})."),
+                        false,
+                    );
+                    flyout::trim_working_set();
+                }
+                UpdateEvent::Downloading(tag) => {
+                    self.tray.notify(
+                        "CMF Tray",
+                        &format!("Найдена версия {tag} — скачиваю обновление…"),
+                        false,
+                    );
+                }
+                UpdateEvent::ReadyToRestart { exe_path, .. } => {
+                    self.client.disconnect();
+                    self.tray.remove();
+                    if let Some(h) = self.mutex.take() {
+                        unsafe {
+                            let _ = CloseHandle(h);
+                        }
+                    }
+                    let _ = std::process::Command::new(&exe_path).arg("--updated").spawn();
+                    unsafe {
+                        PostQuitMessage(0);
+                    }
+                    return;
+                }
+                UpdateEvent::OpenBrowser { tag, url } => {
+                    self.tray.notify(
+                        "CMF Tray",
+                        &format!("Доступна версия {tag}. Открываю страницу загрузки…"),
+                        false,
+                    );
+                    updater::open_url_in_browser(&url);
+                    flyout::trim_working_set();
+                }
+                UpdateEvent::Error(msg) => {
+                    self.tray.notify("CMF Tray", &msg, true);
+                    flyout::trim_working_set();
+                }
+            }
         }
     }
 
@@ -415,6 +491,7 @@ impl App {
                         connected: self.client.is_connected(),
                         device_name: name,
                         autostart: tray::is_autostart(),
+                        checking_updates: self.updating.load(Ordering::Acquire),
                         theme,
                     });
                 }
@@ -422,6 +499,10 @@ impl App {
             }
             WM_APP_BT_EVENT => {
                 self.drain_bt_events();
+                Some(LRESULT(0))
+            }
+            WM_APP_UPDATE_EVENT => {
+                self.drain_update_events();
                 Some(LRESULT(0))
             }
             WM_APP_FLYOUT_ACTION => {
@@ -530,6 +611,9 @@ fn main() {
         return;
     }
 
+    let just_updated = args.iter().any(|a| a == "--updated");
+    updater::cleanup_old_binary(just_updated);
+
     // Single-instance guard (distinct mutex name so it won't collide with C# testing)
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\CmfTray_Rust_SingleInstance")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -593,6 +677,13 @@ fn main() {
     };
 
     let tray = TrayIcon::add(hwnd, WM_APP_TRAY, icons.disconnected, "CMF Tray — отключено");
+    if just_updated {
+        tray.notify(
+            "CMF Tray",
+            &format!("Обновлено до версии v{}.", updater::CURRENT_VERSION),
+            false,
+        );
+    }
     let mut flyout = match FlyoutWindow::create(hwnd, WM_APP_FLYOUT_ACTION) {
         Ok(f) => f,
         Err(_) => {
@@ -638,6 +729,9 @@ fn main() {
         events: Arc::new(Mutex::new(VecDeque::new())),
         theme_cache,
         connecting: Arc::new(AtomicBool::new(false)),
+        updating: Arc::new(AtomicBool::new(false)),
+        update_events: Arc::new(Mutex::new(VecDeque::new())),
+        mutex: mutex.ok(),
         device: None,
         battery: BatteryState::default(),
         anc: None,
@@ -667,9 +761,10 @@ fn main() {
             DispatchMessageW(&msg);
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let remaining_mutex = app.mutex.take();
         drop(app);
         let _ = DestroyWindow(hwnd);
-        if let Ok(h) = mutex {
+        if let Some(h) = remaining_mutex {
             let _ = CloseHandle(h);
         }
         CoUninitialize();

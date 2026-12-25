@@ -22,6 +22,7 @@ pub const CMD_RECONNECT: usize = 1008;
 pub const CMD_CHOOSE_DEVICE: usize = 1009;
 pub const CMD_AUTOSTART: usize = 1010;
 pub const CMD_QUIT: usize = 1011;
+pub const CMD_CHECK_UPDATES: usize = 1012;
 
 fn copy_wide(dst: &mut [u16], text: &str) {
     dst.fill(0);
