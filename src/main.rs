@@ -4,8 +4,10 @@ mod audio;
 mod bluetooth;
 mod flyout;
 mod icons;
+mod menu;
 mod picker;
 mod protocol;
+mod sprites;
 mod theme;
 mod tray;
 
@@ -34,17 +36,19 @@ use flyout::{
     ACTION_BASS_LEVEL_BASE, ACTION_BASS_TOGGLE, ACTION_FLYOUT_SHOWN, FlyoutWindow,
 };
 use icons::TrayIcons;
+use menu::{ContextMenu, ContextMenuState};
 use protocol::{AncMode, BatteryState, MAX_BASS_LEVEL};
 use theme::ThemeCache;
 use tray::{
-    CMD_ANC_HIGH, CMD_ANC_OFF, CMD_ANC_TRANS, CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_LAT_OFF,
-    CMD_LAT_ON, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT, CMD_SWITCH_AUDIO, MenuState, TrayIcon,
+    CMD_ANC_HIGH, CMD_ANC_OFF, CMD_ANC_TRANS, CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_LAT_TOGGLE,
+    CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT, CMD_SWITCH_AUDIO, TrayIcon,
 };
 
 // Custom window messages
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_BT_EVENT: u32 = WM_APP + 2;
 const WM_APP_FLYOUT_ACTION: u32 = WM_APP + 3;
+const WM_APP_MENU_ACTION: u32 = WM_APP + 4;
 
 // Win32 Timer IDs
 const TIMER_BATTERY: usize = 1; // 5 minutes
@@ -58,6 +62,7 @@ struct App {
     icons: TrayIcons,
     tray: TrayIcon,
     flyout: Box<FlyoutWindow>,
+    context_menu: Box<ContextMenu>,
     client: Arc<RfcommClient>,
     events: Arc<Mutex<VecDeque<BtEvent>>>,
     theme_cache: ThemeCache,
@@ -140,11 +145,9 @@ impl App {
             let list = bluetooth::list_paired_earbuds();
             let target = list.into_iter().next();
             let res = match target {
-                Some(c) if c.connected => {
-                    client
-                        .connect(c.address, hwnd_raw, WM_APP_BT_EVENT, Arc::clone(&events))
-                        .map(|()| c)
-                }
+                Some(c) if c.connected => client
+                    .connect(c.address, hwnd_raw, WM_APP_BT_EVENT, Arc::clone(&events))
+                    .map(|()| c),
                 Some(c) => Err(format!("not_connected:{}", c.name)),
                 None => Err("no_device".to_string()),
             };
@@ -356,8 +359,10 @@ impl App {
             CMD_ANC_HIGH => self.set_anc(AncMode::AncHigh),
             CMD_ANC_TRANS => self.set_anc(AncMode::Transparency),
             CMD_ANC_OFF => self.set_anc(AncMode::Off),
-            CMD_LAT_ON => self.set_low_lag(true),
-            CMD_LAT_OFF => self.set_low_lag(false),
+            CMD_LAT_TOGGLE => {
+                let next = !self.low_lag.unwrap_or(false);
+                self.set_low_lag(next);
+            }
             CMD_OPEN_PANEL => {
                 let theme = self.theme_cache.extract();
                 self.flyout.show_at_tray(theme);
@@ -385,26 +390,27 @@ impl App {
             WM_APP_TRAY => {
                 let ev = (lparam.0 & 0xFFFF) as u32;
                 if ev == WM_LBUTTONUP {
+                    self.context_menu.hide();
                     let theme = self.theme_cache.extract();
                     self.flyout.toggle_at_tray(theme);
                 } else if ev == WM_RBUTTONUP {
+                    self.flyout.hide();
                     self.phone_audio = audio::is_muted();
+                    let theme = self.theme_cache.extract();
                     let name = self
                         .device
                         .as_ref()
-                        .map(|d| d.name.as_str())
-                        .unwrap_or("Подключено");
-                    let st = MenuState {
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| "CMF Buds".to_string());
+                    self.context_menu.show_at_cursor(ContextMenuState {
                         connected: self.client.is_connected(),
                         device_name: name,
                         phone_audio: self.phone_audio,
                         anc: self.anc,
                         low_lag: self.low_lag,
                         autostart: tray::is_autostart(),
-                    };
-                    if let Some(cmd) = tray::show_context_menu(self.hwnd, &st) {
-                        self.handle_menu_command(cmd);
-                    }
+                        theme,
+                    });
                 }
                 Some(LRESULT(0))
             }
@@ -414,6 +420,10 @@ impl App {
             }
             WM_APP_FLYOUT_ACTION => {
                 self.handle_flyout_action(wparam.0);
+                Some(LRESULT(0))
+            }
+            WM_APP_MENU_ACTION => {
+                self.handle_menu_command(wparam.0);
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -475,10 +485,29 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
-    // Visual preview helper (does not touch tray, mutex, or Bluetooth)
+    // CLI helpers (do not touch tray, mutex, or Bluetooth)
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 3 && args[1] == "--export-ico" {
+        if let Err(e) = sprites::export_app_ico(&args[2]) {
+            eprintln!("ICO export error: {e}");
+            unsafe { CoUninitialize() };
+            std::process::exit(1);
+        }
+        unsafe { CoUninitialize() };
+        return;
+    }
     if args.len() >= 3 && args[1] == "--render-preview" {
-        if let Err(e) = flyout::render_preview_png(&args[2]) {
+        let dir = std::path::Path::new(&args[2]);
+        let _ = std::fs::create_dir_all(dir);
+        let p_pc = dir.join("preview_flyout_pc.png");
+        let p_ph = dir.join("preview_flyout_phone.png");
+        let p_menu = dir.join("preview_menu.png");
+        let p_icons = dir.join("preview_icons.png");
+        let res = flyout::render_flyout_preview_png(p_pc.to_str().unwrap_or(""), false)
+            .and_then(|()| flyout::render_flyout_preview_png(p_ph.to_str().unwrap_or(""), true))
+            .and_then(|()| menu::render_menu_preview_png(p_menu.to_str().unwrap_or("")))
+            .and_then(|()| sprites::render_icons_preview_png(p_icons.to_str().unwrap_or("")));
+        if let Err(e) = res {
             eprintln!("Preview error: {e}");
             unsafe { CoUninitialize() };
             std::process::exit(1);
@@ -491,7 +520,9 @@ fn main() {
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\CmfTray_Rust_SingleInstance")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         if let Ok(h) = mutex {
-            unsafe { let _ = CloseHandle(h); }
+            unsafe {
+                let _ = CloseHandle(h);
+            }
         }
         unsafe { CoUninitialize() };
         return;
@@ -525,7 +556,9 @@ fn main() {
 
     let Ok(hwnd) = hwnd else {
         if let Ok(h) = mutex {
-            unsafe { let _ = CloseHandle(h); }
+            unsafe {
+                let _ = CloseHandle(h);
+            }
         }
         unsafe { CoUninitialize() };
         return;
@@ -560,6 +593,20 @@ fn main() {
             return;
         }
     };
+    let context_menu = match ContextMenu::create(hwnd, WM_APP_MENU_ACTION) {
+        Ok(m) => m,
+        Err(_) => {
+            tray.remove();
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+                if let Ok(h) = mutex {
+                    let _ = CloseHandle(h);
+                }
+                CoUninitialize();
+            }
+            return;
+        }
+    };
 
     let mut theme_cache = ThemeCache::default();
     let initial_theme = theme_cache.extract();
@@ -571,6 +618,7 @@ fn main() {
         icons,
         tray,
         flyout,
+        context_menu,
         client: Arc::new(RfcommClient::new()),
         events: Arc::new(Mutex::new(VecDeque::new())),
         theme_cache,

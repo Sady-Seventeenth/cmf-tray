@@ -1,5 +1,6 @@
-//! Native Win32 + Direct2D (software) Flyout Window with Acrylic blur, dynamic wallpaper theme,
-//! multi-monitor/PerMonitorV2 DPI positioning, and L/R/Case battery indicators.
+//! Compact native Win32 + Direct2D (software) Flyout Window (340x245 DIP)
+//! with Acrylic blur, dynamic wallpaper theme, tight L/R/Case battery indicators,
+//! pixel-art cat audio source sprites, and PerMonitorV2 multi-monitor positioning.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -9,18 +10,18 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, 
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
-use windows_numerics::Vector2;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_CAP_STYLE_ROUND,
+    D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory,
     IDWriteTextFormat,
 };
@@ -32,34 +33,28 @@ use windows::Win32::Graphics::Gdi::{
     HBITMAP, HDC, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
     MonitorFromPoint, PAINTSTRUCT, SRCCOPY, SelectObject,
 };
-use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
-    IWICImagingFactory, WICBitmapEncoderNoCache,
-};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW,
-    GWLP_USERDATA, IDC_ARROW, IDC_HAND, IsWindowVisible, LoadCursorW, PostMessageW,
+    GetWindowRect, GWLP_USERDATA, IDC_ARROW, IDC_HAND, IsWindowVisible, LoadCursorW, PostMessageW,
     RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE,
     WM_ACTIVATE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_PAINT, WM_SETCURSOR, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows_core::{HSTRING, w};
+use windows_core::{s, w};
+use windows_numerics::Vector2;
 
 use crate::protocol::{AncMode, BatteryState, MAX_BASS_LEVEL};
+use crate::sprites;
 use crate::theme::Theme;
 
-// Logical design coordinates (scaled cleanly by K to match WPF Viewbox look + room for Case bar)
-const DESIGN_W: f32 = 232.0;
-const DESIGN_H: f32 = 178.0;
-const FLYOUT_DIP_W: f32 = 380.0;
-const FLYOUT_DIP_H: f32 = FLYOUT_DIP_W * (DESIGN_H / DESIGN_W);
-const K: f32 = FLYOUT_DIP_W / DESIGN_W;
+// Compact dimensions matching user feedback (smaller than C# 360x265 and old Rust 380x292)
+pub const FLYOUT_DIP_W: f32 = 340.0;
+pub const FLYOUT_DIP_H: f32 = 245.0;
 
 // Custom actions sent back to the main tray window
 pub const ACTION_AUDIO_SWITCH: usize = 1;
@@ -141,17 +136,17 @@ impl Default for FlyoutState {
     }
 }
 
-struct DibBuffer {
-    dc: HDC,
+pub struct DibBuffer {
+    pub dc: HDC,
     bitmap: HBITMAP,
     old_obj: HGDIOBJ,
-    bits: *mut u8,
-    w: i32,
-    h: i32,
+    pub bits: *mut u8,
+    pub w: i32,
+    pub h: i32,
 }
 
 impl DibBuffer {
-    fn new(w: i32, h: i32) -> Result<Self, String> {
+    pub fn new(w: i32, h: i32) -> Result<Self, String> {
         let w = w.max(1);
         let h = h.max(1);
         unsafe {
@@ -199,12 +194,13 @@ struct Renderer {
     dwrite: IDWriteFactory,
     rt: ID2D1DCRenderTarget,
     dash_style: ID2D1StrokeStyle,
+    bmp_cat_pc: ID2D1Bitmap,
+    bmp_cat_phone: ID2D1Bitmap,
     fmt_name: IDWriteTextFormat,
     fmt_status: IDWriteTextFormat,
     fmt_bat_label: IDWriteTextFormat,
     fmt_bat_pct: IDWriteTextFormat,
     fmt_small_left: IDWriteTextFormat,
-    fmt_emoji: IDWriteTextFormat,
     fmt_btn: IDWriteTextFormat,
     fmt_section: IDWriteTextFormat,
     fmt_seg_label: IDWriteTextFormat,
@@ -244,23 +240,25 @@ impl Renderer {
                 .CreateStrokeStyle(&dash_props, Some(&[0.0, 2.0]))
                 .map_err(|e| format!("CreateStrokeStyle: {e}"))?;
 
-            let make_fmt = |family: &str,
-                            size: f32,
+            let bmp_cat_pc = sprites::create_d2d_bitmap(&rt, &sprites::cat_pc())?;
+            let bmp_cat_phone = sprites::create_d2d_bitmap(&rt, &sprites::cat_phone())?;
+
+            let make_fmt = |size_dip: f32,
                             weight,
                             halign,
                             wrap|
              -> Result<IDWriteTextFormat, String> {
                 let f = dwrite
                     .CreateTextFormat(
-                        &HSTRING::from(family),
+                        w!("Segoe UI"),
                         None,
                         weight,
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
-                        size * K,
+                        size_dip,
                         w!("ru-RU"),
                     )
-                    .map_err(|e| format!("CreateTextFormat({family}): {e}"))?;
+                    .map_err(|e| format!("CreateTextFormat: {e}"))?;
                 let _ = f.SetTextAlignment(halign);
                 let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 let _ = f.SetWordWrapping(wrap);
@@ -269,64 +267,49 @@ impl Renderer {
 
             Ok(Self {
                 fmt_name: make_fmt(
-                    "Segoe UI",
-                    12.0,
+                    16.0,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                 )?,
                 fmt_status: make_fmt(
-                    "Segoe UI",
-                    8.0,
+                    11.0,
                     DWRITE_FONT_WEIGHT_REGULAR,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                 )?,
                 fmt_bat_label: make_fmt(
-                    "Segoe UI",
-                    7.2,
-                    DWRITE_FONT_WEIGHT_REGULAR,
-                    DWRITE_TEXT_ALIGNMENT_LEADING,
-                    DWRITE_WORD_WRAPPING_NO_WRAP,
-                )?,
-                fmt_bat_pct: make_fmt(
-                    "Segoe UI",
-                    7.2,
-                    DWRITE_FONT_WEIGHT_REGULAR,
-                    DWRITE_TEXT_ALIGNMENT_TRAILING,
-                    DWRITE_WORD_WRAPPING_NO_WRAP,
-                )?,
-                fmt_small_left: make_fmt(
-                    "Segoe UI",
-                    8.0,
-                    DWRITE_FONT_WEIGHT_REGULAR,
-                    DWRITE_TEXT_ALIGNMENT_LEADING,
-                    DWRITE_WORD_WRAPPING_NO_WRAP,
-                )?,
-                fmt_emoji: make_fmt(
-                    "Segoe UI Emoji",
                     10.5,
                     DWRITE_FONT_WEIGHT_REGULAR,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                 )?,
+                fmt_bat_pct: make_fmt(
+                    10.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_WORD_WRAPPING_NO_WRAP,
+                )?,
+                fmt_small_left: make_fmt(
+                    11.5,
+                    DWRITE_FONT_WEIGHT_REGULAR,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_WORD_WRAPPING_NO_WRAP,
+                )?,
                 fmt_btn: make_fmt(
-                    "Segoe UI",
-                    7.2,
+                    10.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                 )?,
                 fmt_section: make_fmt(
-                    "Segoe UI",
-                    10.0,
+                    13.5,
                     DWRITE_FONT_WEIGHT_REGULAR,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_WORD_WRAPPING_NO_WRAP,
                 )?,
                 fmt_seg_label: make_fmt(
-                    "Segoe UI",
-                    6.2,
+                    9.2,
                     DWRITE_FONT_WEIGHT_REGULAR,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_WORD_WRAPPING_WRAP,
@@ -335,13 +318,29 @@ impl Renderer {
                 dwrite,
                 rt,
                 dash_style,
+                bmp_cat_pc,
+                bmp_cat_phone,
             })
+        }
+    }
+
+    fn measure_text_width(&self, text: &str, fmt: &IDWriteTextFormat) -> f32 {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let Ok(layout) = self.dwrite.CreateTextLayout(&wide, fmt, 300.0, 40.0) else {
+                return wide.len() as f32 * 6.0;
+            };
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut metrics).is_ok() {
+                metrics.widthIncludingTrailingWhitespace
+            } else {
+                wide.len() as f32 * 6.0
+            }
         }
     }
 
     fn draw_into(&self, dib: &DibBuffer, scale: f32, state: &FlyoutState) -> LayoutHits {
         let _ = &self.d2d;
-        let _ = &self.dwrite;
         let mut hits = LayoutHits::default();
 
         unsafe {
@@ -364,7 +363,7 @@ impl Renderer {
 
             let w = FLYOUT_DIP_W;
             let h = FLYOUT_DIP_H;
-            let pad = 8.0 * K;
+            let pad = 12.0;
 
             let c_white = rgba_f(255, 255, 255, 255);
             let c_white70 = rgba_f(255, 255, 255, 0xB3);
@@ -409,8 +408,8 @@ impl Renderer {
                     right: w - 0.5,
                     bottom: h - 0.5,
                 },
-                radiusX: 12.0 * K,
-                radiusY: 12.0 * K,
+                radiusX: 16.0,
+                radiusY: 16.0,
             };
             self.rt.FillRoundedRectangle(&card_rr, &b_card);
             self.rt.DrawRoundedRectangle(&card_rr, &b_border, 1.0, None);
@@ -419,81 +418,83 @@ impl Renderer {
             let inner_r = w - pad;
             let inner_w = inner_r - inner_l;
 
-            // ===== Row 0: Header (Device name + status | L, R, Кейс batteries) =====
+            // ===== Row 0: Header (Device name + status | Tight L, R, Кейс batteries) =====
             let row0_top = pad;
-            let bat_case_w = 40.0 * K;
-            let bat_bud_w = 31.0 * K;
-            let bat_gap = 6.0 * K;
-            let total_bat_w = bat_bud_w * 2.0 + bat_case_w + bat_gap * 2.0;
-            let bat_start_x = inner_r - total_bat_w;
+            let pair_gap = 3.5;
+            let col_gap = 9.0;
 
-            let name_rc = D2D_RECT_F {
-                left: inner_l,
-                top: row0_top,
-                right: bat_start_x - 6.0 * K,
-                bottom: row0_top + 16.0 * K,
-            };
-            self.draw_text(&state.device_name, &self.fmt_name, &name_rc, &b_white, false);
-
-            let status_rc = D2D_RECT_F {
-                left: inner_l,
-                top: row0_top + 15.0 * K,
-                right: bat_start_x - 6.0 * K,
-                bottom: row0_top + 26.0 * K,
-            };
-            self.draw_text(&state.status, &self.fmt_status, &status_rc, &b_white70, false);
-
-            // Battery columns: L, R, Кейс
-            let bat_cols = [
-                (
-                    bat_start_x,
-                    bat_bud_w,
-                    "L",
-                    state.battery.left_pct,
-                    state.battery.left_charging,
-                ),
-                (
-                    bat_start_x + bat_bud_w + bat_gap,
-                    bat_bud_w,
-                    "R",
-                    state.battery.right_pct,
-                    state.battery.right_charging,
-                ),
-                (
-                    bat_start_x + (bat_bud_w + bat_gap) * 2.0,
-                    bat_case_w,
-                    "Кейс",
-                    state.battery.case_pct,
-                    state.battery.case_charging,
-                ),
+            let raw_bats = [
+                ("L", state.battery.left_pct, state.battery.left_charging, 34.0),
+                ("R", state.battery.right_pct, state.battery.right_charging, 34.0),
+                ("Кейс", state.battery.case_pct, state.battery.case_charging, 42.0),
             ];
-            let bat_y = row0_top + 5.0 * K;
-            for (x, col_w, label, pct, charging) in bat_cols {
-                let lbl_text = if charging {
+            let mut bat_metrics = Vec::with_capacity(3);
+            let mut total_bat_w = 0.0f32;
+            for (i, (label, pct, charging, min_w)) in raw_bats.iter().enumerate() {
+                let lbl_text = if *charging {
                     format!("{label}⚡")
                 } else {
-                    label.to_string()
+                    (*label).to_string()
                 };
                 let pct_text = match pct {
                     Some(v) => format!("{v}%"),
                     None => "—".to_string(),
                 };
-                let lbl_rc = D2D_RECT_F {
-                    left: x,
-                    top: bat_y,
-                    right: x + col_w,
-                    bottom: bat_y + 10.5 * K,
-                };
-                self.draw_text(&lbl_text, &self.fmt_bat_label, &lbl_rc, &b_white, true);
-                self.draw_text(&pct_text, &self.fmt_bat_pct, &lbl_rc, &b_white, false);
+                let lbl_w = self.measure_text_width(&lbl_text, &self.fmt_bat_label);
+                let pct_w = self.measure_text_width(&pct_text, &self.fmt_bat_pct);
+                let col_w = (lbl_w + pair_gap + pct_w).max(*min_w);
+                total_bat_w += col_w;
+                if i < 2 {
+                    total_bat_w += col_gap;
+                }
+                bat_metrics.push((lbl_text, pct_text, lbl_w, pct_w, col_w, *pct, *charging));
+            }
+            let bat_start_x = inner_r - total_bat_w;
 
-                let bar_y = bat_y + 13.0 * K;
-                let bar_h = 2.4 * K;
+            let name_rc = D2D_RECT_F {
+                left: inner_l,
+                top: row0_top,
+                right: bat_start_x - 8.0,
+                bottom: row0_top + 21.0,
+            };
+            self.draw_text(&state.device_name, &self.fmt_name, &name_rc, &b_white, false);
+
+            let status_rc = D2D_RECT_F {
+                left: inner_l,
+                top: row0_top + 20.0,
+                right: bat_start_x - 8.0,
+                bottom: row0_top + 34.0,
+            };
+            self.draw_text(&state.status, &self.fmt_status, &status_rc, &b_white70, false);
+
+            let mut cur_x = bat_start_x;
+            let bat_y = row0_top + 6.0;
+            for (lbl_text, pct_text, lbl_w, pct_w, col_w, pct, charging) in bat_metrics {
+                let content_w = lbl_w + pair_gap + pct_w;
+                let tx = cur_x + (col_w - content_w) * 0.5;
+                let lbl_rc = D2D_RECT_F {
+                    left: tx,
+                    top: bat_y,
+                    right: tx + lbl_w + 4.0,
+                    bottom: bat_y + 14.0,
+                };
+                self.draw_text(&lbl_text, &self.fmt_bat_label, &lbl_rc, &b_white70, charging);
+
+                let pct_rc = D2D_RECT_F {
+                    left: tx + lbl_w + pair_gap,
+                    top: bat_y,
+                    right: tx + lbl_w + pair_gap + pct_w + 4.0,
+                    bottom: bat_y + 14.0,
+                };
+                self.draw_text(&pct_text, &self.fmt_bat_pct, &pct_rc, &b_white, false);
+
+                let bar_y = bat_y + 17.5;
+                let bar_h = 3.2;
                 let track_rr = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
-                        left: x,
+                        left: cur_x,
                         top: bar_y,
-                        right: x + col_w,
+                        right: cur_x + col_w,
                         bottom: bar_y + bar_h,
                     },
                     radiusX: bar_h * 0.5,
@@ -507,9 +508,9 @@ impl Renderer {
                     if fill_w > 0.1 {
                         let fill_rr = D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
-                                left: x,
+                                left: cur_x,
                                 top: bar_y,
-                                right: x + fill_w,
+                                right: cur_x + fill_w,
                                 bottom: bar_y + bar_h,
                             },
                             radiusX: bar_h * 0.5,
@@ -518,11 +519,12 @@ impl Renderer {
                         self.rt.FillRoundedRectangle(&fill_rr, &b_accent);
                     }
                 }
+                cur_x += col_w + col_gap;
             }
 
-            // ===== Row 1: Dual connection / Audio source switch =====
-            let row1_top = row0_top + 35.0 * K;
-            let row1_h = 23.0 * K;
+            // ===== Row 1: Dual connection / Audio source switch with pixel-art cat =====
+            let row1_top = row0_top + 45.0;
+            let row1_h = 34.0;
             let audio_rc = D2D_RECT_F {
                 left: inner_l,
                 top: row1_top,
@@ -531,8 +533,8 @@ impl Renderer {
             };
             let audio_rr = D2D1_ROUNDED_RECT {
                 rect: audio_rc,
-                radiusX: 8.0 * K,
-                radiusY: 8.0 * K,
+                radiusX: 10.0,
+                radiusY: 10.0,
             };
             if state.phone_audio {
                 self.rt.FillRoundedRectangle(&audio_rr, &b_subtle);
@@ -542,56 +544,73 @@ impl Renderer {
             }
             hits.audio_switch = HitRect::from_d2d(audio_rc);
 
+            let lbl_text = "Источник звука:";
+            let lbl_w = self.measure_text_width(lbl_text, &self.fmt_small_left);
             let lbl_audio_rc = D2D_RECT_F {
-                left: inner_l + 6.5 * K,
+                left: inner_l + 9.0,
                 top: row1_top,
-                right: inner_l + 78.0 * K,
+                right: inner_l + 9.0 + lbl_w + 4.0,
                 bottom: row1_top + row1_h,
             };
-            self.draw_text("Источник звука:", &self.fmt_small_left, &lbl_audio_rc, &b_white70, false);
+            self.draw_text(lbl_text, &self.fmt_small_left, &lbl_audio_rc, &b_white70, false);
 
-            let emoji_rc = D2D_RECT_F {
-                left: inner_l + 68.0 * K,
-                top: row1_top,
-                right: inner_l + 92.0 * K,
-                bottom: row1_top + row1_h,
+            // Pixel-art cat sprite (20x16 -> 25x20 DIP, nearest-neighbor)
+            let cat_w = 25.0;
+            let cat_h = 20.0;
+            let cat_x = (inner_l + 9.0 + lbl_w + 7.0).round();
+            let cat_y = (row1_top + (row1_h - cat_h) * 0.5).round();
+            let cat_rc = sprites::rect_at(cat_x, cat_y, cat_w, cat_h);
+            let bmp = if state.phone_audio {
+                &self.bmp_cat_phone
+            } else {
+                &self.bmp_cat_pc
             };
-            let emoji = if state.phone_audio { "📱" } else { "💻" };
-            self.draw_text(emoji, &self.fmt_emoji, &emoji_rc, &b_white, true);
+            self.rt.DrawBitmap(
+                bmp,
+                Some(&cat_rc),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                None,
+            );
 
-            let btn_w = if state.phone_audio { 68.0 * K } else { 78.0 * K };
-            let btn_h = 14.5 * K;
+            let btn_text = if state.phone_audio {
+                "Вернуть на ПК"
+            } else {
+                "Отдать телефону"
+            };
+            let btn_w = (self.measure_text_width(btn_text, &self.fmt_btn) + 18.0).max(88.0);
+            let btn_h = 21.0;
             let btn_rc = D2D_RECT_F {
-                left: inner_r - 6.0 * K - btn_w,
+                left: inner_r - 8.0 - btn_w,
                 top: row1_top + (row1_h - btn_h) * 0.5,
-                right: inner_r - 6.0 * K,
+                right: inner_r - 8.0,
                 bottom: row1_top + (row1_h + btn_h) * 0.5,
             };
             let btn_rr = D2D1_ROUNDED_RECT {
                 rect: btn_rc,
-                radiusX: 4.0 * K,
-                radiusY: 4.0 * K,
+                radiusX: 6.0,
+                radiusY: 6.0,
             };
             if state.phone_audio {
                 self.rt.FillRoundedRectangle(&btn_rr, &b_accent);
-                self.draw_text("Вернуть на ПК", &self.fmt_btn, &btn_rc, &b_contrast, false);
+                self.draw_text(btn_text, &self.fmt_btn, &btn_rc, &b_contrast, false);
             } else {
                 self.rt.FillRoundedRectangle(&btn_rr, &b_subtle);
-                self.draw_text("Отдать телефону", &self.fmt_btn, &btn_rc, &b_white, false);
+                self.draw_text(btn_text, &self.fmt_btn, &btn_rc, &b_white, false);
             }
 
             // ===== Row 2: Noise control =====
-            let row2_top = row1_top + row1_h + 10.0 * K;
+            let row2_top = row1_top + row1_h + 13.0;
             let nc_title_rc = D2D_RECT_F {
                 left: inner_l,
                 top: row2_top,
                 right: inner_r,
-                bottom: row2_top + 13.0 * K,
+                bottom: row2_top + 18.0,
             };
             self.draw_text("Управление шумом", &self.fmt_section, &nc_title_rc, &b_white, false);
 
-            let seg_top = row2_top + 18.0 * K;
-            let seg_h = 20.0 * K;
+            let seg_top = row2_top + 23.0;
+            let seg_h = 28.0;
             let seg_track_rr = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: inner_l,
@@ -599,12 +618,12 @@ impl Renderer {
                     right: inner_r,
                     bottom: seg_top + seg_h,
                 },
-                radiusX: 10.0 * K,
-                radiusY: 10.0 * K,
+                radiusX: 14.0,
+                radiusY: 14.0,
             };
             self.rt.FillRoundedRectangle(&seg_track_rr, &b_inset);
 
-            let seg_pad = 2.0 * K;
+            let seg_pad = 3.0;
             let seg_w = (inner_w - seg_pad * 2.0) / 3.0;
             let nc_on = state.anc.is_some_and(AncMode::is_anc_on);
             let tr_on = state.anc == Some(AncMode::Transparency);
@@ -631,8 +650,8 @@ impl Renderer {
                 if active {
                     let pill = D2D1_ROUNDED_RECT {
                         rect: src,
-                        radiusX: 9.0 * K,
-                        radiusY: 9.0 * K,
+                        radiusX: 11.0,
+                        radiusY: 11.0,
                     };
                     self.rt.FillRoundedRectangle(&pill, &b_accent);
                 }
@@ -641,31 +660,31 @@ impl Renderer {
                 let cy = (src.top + src.bottom) * 0.5;
                 let ring = D2D1_ELLIPSE {
                     point: Vector2 { X: cx, Y: cy },
-                    radiusX: 4.5 * K,
-                    radiusY: 4.5 * K,
+                    radiusX: 6.2,
+                    radiusY: 6.2,
                 };
                 let dot = D2D1_ELLIPSE {
                     point: Vector2 { X: cx, Y: cy },
-                    radiusX: 1.2 * K,
-                    radiusY: 1.2 * K,
+                    radiusX: 1.7,
+                    radiusY: 1.7,
                 };
                 match idx {
                     0 => {
-                        self.rt.DrawEllipse(&ring, icon_brush, 0.95 * K, None);
+                        self.rt.DrawEllipse(&ring, icon_brush, 1.35, None);
                         self.rt.FillEllipse(&dot, icon_brush);
                     }
                     1 => {
-                        self.rt.DrawEllipse(&ring, icon_brush, 1.15 * K, &self.dash_style);
+                        self.rt.DrawEllipse(&ring, icon_brush, 1.6, &self.dash_style);
                         self.rt.FillEllipse(&dot, icon_brush);
                     }
                     _ => {
-                        self.rt.DrawEllipse(&ring, icon_brush, 0.95 * K, None);
-                        let d = 3.2 * K;
+                        self.rt.DrawEllipse(&ring, icon_brush, 1.35, None);
+                        let d = 4.4;
                         self.rt.DrawLine(
                             Vector2 { X: cx - d, Y: cy + d },
                             Vector2 { X: cx + d, Y: cy - d },
                             icon_brush,
-                            0.95 * K,
+                            1.35,
                             None,
                         );
                     }
@@ -673,36 +692,36 @@ impl Renderer {
 
                 let cap_rc = D2D_RECT_F {
                     left: sl,
-                    top: seg_top + seg_h + 2.5 * K,
+                    top: seg_top + seg_h + 3.0,
                     right: sl + seg_w,
-                    bottom: seg_top + seg_h + 12.0 * K,
+                    bottom: seg_top + seg_h + 17.0,
                 };
-                self.draw_text(caption, &self.fmt_seg_label, &cap_rc, &b_white, false);
+                self.draw_text(caption, &self.fmt_seg_label, &cap_rc, &b_white70, false);
             }
 
             // ===== Row 3: Ultra Bass =====
-            let row3_top = seg_top + seg_h + 17.5 * K;
+            let row3_top = seg_top + seg_h + 24.0;
             let ub_title_rc = D2D_RECT_F {
                 left: inner_l,
                 top: row3_top,
-                right: inner_r - 30.0 * K,
-                bottom: row3_top + 13.0 * K,
+                right: inner_r - 42.0,
+                bottom: row3_top + 18.0,
             };
             self.draw_text("Ультра бас", &self.fmt_section, &ub_title_rc, &b_white, false);
 
-            let tog_w = 21.5 * K;
-            let tog_h = 12.0 * K;
+            let tog_w = 32.0;
+            let tog_h = 18.0;
             let tog_rc = D2D_RECT_F {
                 left: inner_r - tog_w,
-                top: row3_top + 0.5 * K,
+                top: row3_top,
                 right: inner_r,
-                bottom: row3_top + 0.5 * K + tog_h,
+                bottom: row3_top + tog_h,
             };
             hits.bass_toggle = HitRect {
-                l: tog_rc.left - 4.0 * K,
-                t: tog_rc.top - 4.0 * K,
-                r: tog_rc.right + 4.0 * K,
-                b: tog_rc.bottom + 4.0 * K,
+                l: tog_rc.left - 6.0,
+                t: tog_rc.top - 4.0,
+                r: tog_rc.right + 6.0,
+                b: tog_rc.bottom + 4.0,
             };
             let tog_rr = D2D1_ROUNDED_RECT {
                 rect: tog_rc,
@@ -711,8 +730,8 @@ impl Renderer {
             };
             self.rt
                 .FillRoundedRectangle(&tog_rr, if state.bass_on { &b_accent } else { &b_inset });
-            let knob_r = 4.75 * K;
-            let knob_pad = 1.3 * K;
+            let knob_r = 7.0;
+            let knob_pad = 2.0;
             let knob_cx = if state.bass_on {
                 tog_rc.right - knob_pad - knob_r
             } else {
@@ -732,8 +751,8 @@ impl Renderer {
             );
 
             // Bass slider track
-            let sld_top = row3_top + 18.0 * K;
-            let sld_h = 18.0 * K;
+            let sld_top = row3_top + 25.0;
+            let sld_h = 26.0;
             let sld_rc = D2D_RECT_F {
                 left: inner_l,
                 top: sld_top,
@@ -762,14 +781,14 @@ impl Renderer {
 
             let sld_rr = D2D1_ROUNDED_RECT {
                 rect: sld_rc,
-                radiusX: 9.0 * K,
-                radiusY: 9.0 * K,
+                radiusX: 13.0,
+                radiusY: 13.0,
             };
             self.rt.FillRoundedRectangle(&sld_rr, &b_sld_bg);
 
             let level = state.bass_level.min(MAX_BASS_LEVEL);
             if level > 0 {
-                let inset = 2.0 * K;
+                let inset = 3.0;
                 let max_fill_w = inner_w - inset * 2.0;
                 let fill_w = (max_fill_w * (f32::from(level) / f32::from(MAX_BASS_LEVEL)))
                     .max((sld_h - inset * 2.0).min(max_fill_w));
@@ -780,8 +799,8 @@ impl Renderer {
                         right: inner_l + inset + fill_w,
                         bottom: sld_top + sld_h - inset,
                     },
-                    radiusX: 7.0 * K,
-                    radiusY: 7.0 * K,
+                    radiusX: 10.0,
+                    radiusY: 10.0,
                 };
                 self.rt.FillRoundedRectangle(&fill_rr, &b_sld_fill);
             }
@@ -793,8 +812,8 @@ impl Renderer {
                 self.rt.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: Vector2 { X: dx, Y: dy },
-                        radiusX: 1.5 * K,
-                        radiusY: 1.5 * K,
+                        radiusX: 2.1,
+                        radiusY: 2.1,
                     },
                     &b_sld_dot,
                 );
@@ -826,7 +845,7 @@ impl Renderer {
     }
 }
 
-fn rgb_f(rgb: [u8; 3]) -> D2D1_COLOR_F {
+pub fn rgb_f(rgb: [u8; 3]) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: f32::from(rgb[0]) / 255.0,
         g: f32::from(rgb[1]) / 255.0,
@@ -835,7 +854,7 @@ fn rgb_f(rgb: [u8; 3]) -> D2D1_COLOR_F {
     }
 }
 
-fn rgba_f(r: u8, g: u8, b: u8, a: u8) -> D2D1_COLOR_F {
+pub fn rgba_f(r: u8, g: u8, b: u8, a: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: f32::from(r) / 255.0,
         g: f32::from(g) / 255.0,
@@ -844,7 +863,7 @@ fn rgba_f(r: u8, g: u8, b: u8, a: u8) -> D2D1_COLOR_F {
     }
 }
 
-// Undocumented Windows Acrylic blur-behind API (same as C# FlyoutWindow.xaml.cs)
+// Undocumented Windows Acrylic blur-behind API
 #[repr(C)]
 struct AccentPolicy {
     accent_state: i32,
@@ -860,7 +879,7 @@ struct WindowCompositionAttributeData {
     size_of_data: usize,
 }
 
-fn apply_acrylic(hwnd: HWND, gradient_color: u32) {
+pub fn apply_acrylic(hwnd: HWND, gradient_color: u32) {
     type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> i32;
     let mut policy = AccentPolicy {
         accent_state: 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
@@ -875,10 +894,9 @@ fn apply_acrylic(hwnd: HWND, gradient_color: u32) {
     };
     unsafe {
         if let Ok(user32) = GetModuleHandleW(w!("user32.dll")) {
-            if let Some(proc_addr) = windows::Win32::System::LibraryLoader::GetProcAddress(
-                user32,
-                windows_core::s!("SetWindowCompositionAttribute"),
-            ) {
+            if let Some(proc_addr) =
+                GetProcAddress(user32, s!("SetWindowCompositionAttribute"))
+            {
                 let func: SetWcaFn = std::mem::transmute(proc_addr);
                 let _ = func(hwnd, &mut data);
             }
@@ -978,6 +996,15 @@ impl FlyoutWindow {
         self.redraw();
     }
 
+    pub fn hide(&mut self) {
+        unsafe {
+            if IsWindowVisible(self.hwnd).as_bool() {
+                self.last_hide = Some(Instant::now());
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+
     pub fn redraw(&mut self) {
         unsafe {
             if IsWindowVisible(self.hwnd).as_bool() {
@@ -1042,7 +1069,7 @@ impl FlyoutWindow {
 
             let pixel_w = (FLYOUT_DIP_W * scale).round() as i32;
             let pixel_h = (FLYOUT_DIP_H * scale).round() as i32;
-            let margin = (12.0 * scale).round() as i32;
+            let margin = (10.0 * scale).round() as i32;
 
             let wa = mi.rcWork;
             let mb = mi.rcMonitor;
@@ -1217,7 +1244,7 @@ impl FlyoutWindow {
                 return None;
             }
             let mut rc = RECT::default();
-            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc).is_err() {
+            if GetWindowRect(self.hwnd, &mut rc).is_err() {
                 return None;
             }
             let s = self.scale.max(0.5);
@@ -1253,8 +1280,8 @@ unsafe extern "system" fn flyout_wndproc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// Renders a sample flyout frame into a PNG file for visual verification.
-pub fn render_preview_png(out_path: &str) -> Result<(), String> {
+/// Renders a sample flyout frame into a PNG file for visual QA.
+pub fn render_flyout_preview_png(out_path: &str, phone_audio: bool) -> Result<(), String> {
     let renderer = Renderer::new()?;
     let scale = 1.5f32;
     let w = (FLYOUT_DIP_W * scale).round() as i32;
@@ -1266,68 +1293,25 @@ pub fn render_preview_png(out_path: &str) -> Result<(), String> {
         device_name: "CMF Buds Pro 2".to_string(),
         status: "Подключено".to_string(),
         battery: BatteryState {
-            left_pct: Some(85),
-            right_pct: Some(90),
-            case_pct: Some(60),
+            left_pct: Some(100),
+            right_pct: Some(65),
+            case_pct: None,
             left_charging: false,
             right_charging: true,
             case_charging: false,
         },
-        anc: Some(AncMode::AncHigh),
+        anc: Some(if phone_audio {
+            AncMode::Transparency
+        } else {
+            AncMode::AncHigh
+        }),
         bass_on: true,
         bass_level: 3,
-        phone_audio: false,
+        phone_audio,
         theme: theme_cache.extract(),
     };
     let _ = renderer.draw_into(&dib, scale, &state);
 
-    // Save 32-bit BGRA DIB to PNG via WIC
-    unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-                .map_err(|e| format!("WIC factory: {e}"))?;
-        let stream = factory
-            .CreateStream()
-            .map_err(|e| format!("WIC CreateStream: {e}"))?;
-        stream
-            .InitializeFromFilename(&HSTRING::from(out_path), windows::Win32::Foundation::GENERIC_WRITE.0)
-            .map_err(|e| format!("WIC InitializeFromFilename: {e}"))?;
-
-        let encoder = factory
-            .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
-            .map_err(|e| format!("WIC CreateEncoder: {e}"))?;
-        encoder
-            .Initialize(&stream, WICBitmapEncoderNoCache)
-            .map_err(|e| format!("WIC encoder Initialize: {e}"))?;
-
-        let mut frame = None;
-        encoder
-            .CreateNewFrame(&mut frame, std::ptr::null_mut())
-            .map_err(|e| format!("WIC CreateNewFrame: {e}"))?;
-        let frame = frame.ok_or("WIC frame was None")?;
-        frame
-            .Initialize(None)
-            .map_err(|e| format!("WIC frame Initialize: {e}"))?;
-        frame
-            .SetSize(w as u32, h as u32)
-            .map_err(|e| format!("WIC SetSize: {e}"))?;
-        let mut fmt = GUID_WICPixelFormat32bppBGRA;
-        frame
-            .SetPixelFormat(&mut fmt)
-            .map_err(|e| format!("WIC SetPixelFormat: {e}"))?;
-
-        let stride = (w * 4) as u32;
-        let len = (stride * h as u32) as usize;
-        let slice = std::slice::from_raw_parts(dib.bits, len);
-        frame
-            .WritePixels(h as u32, stride, slice)
-            .map_err(|e| format!("WIC WritePixels: {e}"))?;
-        frame
-            .Commit()
-            .map_err(|e| format!("WIC frame Commit: {e}"))?;
-        encoder
-            .Commit()
-            .map_err(|e| format!("WIC encoder Commit: {e}"))?;
-    }
-    Ok(())
+    let slice = unsafe { std::slice::from_raw_parts(dib.bits, (w * h * 4) as usize) };
+    sprites::write_png_file(out_path, w as u32, h as u32, slice)
 }
