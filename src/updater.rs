@@ -17,7 +17,9 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
     WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
 use windows_core::{HSTRING, w};
 
@@ -294,8 +296,14 @@ fn http_get_bytes(url: &str, is_api: bool, max_bytes: usize) -> Result<Vec<u8>, 
     }
 }
 
-/// Removes a leftover `<current_exe>.old` created during a 1-click self-update.
+/// Removes a leftover `<current_exe>.old` created during a 1-click self-update,
+/// and refreshes Windows Explorer's icon cache right after `--updated` restarts.
 pub fn cleanup_old_binary(retry: bool) {
+    if retry {
+        unsafe {
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
