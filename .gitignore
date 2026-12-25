@@ -1,4 +1,5 @@
 # Build output
+target/
 bin/
 obj/
 publish/
@@ -8,6 +9,7 @@ publish/
 probe-log.txt
 anc-map-log.txt
 flyout-shot.png
+*.png
 
 # IDE / user files
 .vs/
