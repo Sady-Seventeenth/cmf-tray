@@ -64,9 +64,9 @@ use crate::theme::Theme;
 
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
 
-// 4px grid dimensions: 344 x 256 DIP, pad 12 -> inner width 320 DIP
+// 4px grid dimensions: 344 x 288 DIP, pad 12 -> inner width 320 DIP
 pub const FLYOUT_DIP_W: f32 = 344.0;
-pub const FLYOUT_DIP_H: f32 = 256.0;
+pub const FLYOUT_DIP_H: f32 = 288.0;
 
 // Custom actions sent back to the main tray window
 pub const ACTION_AUDIO_SWITCH: usize = 1;
@@ -75,6 +75,7 @@ pub const ACTION_ANC_TRANS: usize = 3;
 pub const ACTION_ANC_OFF: usize = 4;
 pub const ACTION_BASS_TOGGLE: usize = 5;
 pub const ACTION_RECONNECT: usize = 6;
+pub const ACTION_LATENCY_TOGGLE: usize = 7;
 pub const ACTION_BASS_LEVEL_BASE: usize = 10; // 10..=15
 pub const ACTION_FLYOUT_SHOWN: usize = 20;
 
@@ -87,6 +88,7 @@ enum FocusTarget {
     AncOff,
     BassToggle,
     BassSlider,
+    LatencyToggle,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -134,6 +136,7 @@ struct LayoutHits {
     seg_off: HitRect,
     bass_toggle: HitRect,
     bass_slider: HitRect,
+    latency_toggle: HitRect,
 }
 
 impl LayoutHits {
@@ -160,6 +163,9 @@ impl LayoutHits {
             if self.bass_slider.contains(x, y) {
                 return Some(FocusTarget::BassSlider);
             }
+            if self.latency_toggle.contains(x, y) {
+                return Some(FocusTarget::LatencyToggle);
+            }
         }
         None
     }
@@ -173,6 +179,7 @@ impl LayoutHits {
             FocusTarget::AncOff => (self.seg_off, 12.0),
             FocusTarget::BassToggle => (self.bass_toggle, 10.0),
             FocusTarget::BassSlider => (self.bass_slider, 14.0),
+            FocusTarget::LatencyToggle => (self.latency_toggle, 10.0),
         };
         if hr.is_valid() { Some((hr, rad)) } else { None }
     }
@@ -187,6 +194,7 @@ pub struct FlyoutState {
     pub anc: Option<AncMode>,
     pub bass_on: bool,
     pub bass_level: u8,
+    pub low_lag: Option<bool>,
     pub phone_audio: bool,
     pub theme: Theme,
 }
@@ -201,6 +209,7 @@ impl Default for FlyoutState {
             anc: None,
             bass_on: false,
             bass_level: 0,
+            low_lag: None,
             phone_audio: false,
             theme: Theme::default(),
         }
@@ -1111,6 +1120,91 @@ impl Renderer {
                 );
             }
 
+            // ===== Row 4: Low Latency (y = 256..276, 12px gap after slider, 12px bottom pad) =====
+            let row4_top = 256.0;
+            let lat_active = state.connected && state.low_lag == Some(true);
+            let lat_tog_rc = D2D_RECT_F {
+                left: inner_r - 36.0,
+                top: row4_top,
+                right: inner_r,
+                bottom: row4_top + 20.0,
+            };
+            hits.latency_toggle = HitRect::from_d2d(lat_tog_rc);
+
+            let lat_title_rc = D2D_RECT_F {
+                left: inner_l,
+                top: row4_top,
+                right: lat_tog_rc.left - 56.0,
+                bottom: row4_top + 20.0,
+            };
+            self.draw_text(
+                "Низкая задержка",
+                &self.fmt_body_med,
+                &lat_title_rc,
+                if state.connected { &b_white } else { &b_dim },
+            );
+
+            let (lat_text, lat_text_br) = if !state.connected {
+                ("—", &b_dim)
+            } else {
+                match state.low_lag {
+                    Some(true) => ("Вкл", &b_white70),
+                    Some(false) => ("Выкл", &b_dim),
+                    None => ("—", &b_dim),
+                }
+            };
+            let lat_val_rc = D2D_RECT_F {
+                left: lat_tog_rc.left - 56.0,
+                top: row4_top,
+                right: lat_tog_rc.left - 8.0,
+                bottom: row4_top + 20.0,
+            };
+            self.draw_text(lat_text, &self.fmt_meta_right, &lat_val_rc, lat_text_br);
+
+            let lat_tog_rr = D2D1_ROUNDED_RECT {
+                rect: lat_tog_rc,
+                radiusX: 10.0,
+                radiusY: 10.0,
+            };
+            self.rt.FillRoundedRectangle(
+                &lat_tog_rr,
+                if lat_active {
+                    &b_accent
+                } else if state.connected {
+                    &b_inset
+                } else {
+                    &b_inset_dim
+                },
+            );
+            if state.connected && hover == Some(FocusTarget::LatencyToggle) {
+                self.rt.DrawRoundedRectangle(&lat_tog_rr, &b_white70, 1.0, None);
+            } else if !lat_active {
+                self.rt.DrawRoundedRectangle(&lat_tog_rr, &b_hairline, 1.0, None);
+            }
+            let lat_knob_cx = if lat_active {
+                lat_tog_rc.right - 3.0 - 7.0
+            } else {
+                lat_tog_rc.left + 3.0 + 7.0
+            };
+            let lat_knob_cy = (lat_tog_rc.top + lat_tog_rc.bottom) * 0.5;
+            self.rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 {
+                        X: lat_knob_cx,
+                        Y: lat_knob_cy,
+                    },
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                },
+                if !state.connected {
+                    &b_dim
+                } else if lat_active {
+                    &b_contrast
+                } else {
+                    &b_white
+                },
+            );
+
             // ===== Keyboard focus ring =====
             if let Some(ft) = focus {
                 if let Some((hr, rad)) = hits.rect_for(ft) {
@@ -1474,6 +1568,7 @@ impl FlyoutWindow {
                 FocusTarget::AncOff,
                 FocusTarget::BassToggle,
                 FocusTarget::BassSlider,
+                FocusTarget::LatencyToggle,
             ]
         } else {
             &[FocusTarget::Reconnect, FocusTarget::AudioSwitch]
@@ -1497,6 +1592,12 @@ impl FlyoutWindow {
                 self.state.bass_level = next;
                 self.redraw();
                 self.post_action(ACTION_BASS_LEVEL_BASE + usize::from(next));
+            }
+            FocusTarget::LatencyToggle if self.state.connected => {
+                let next = !self.state.low_lag.unwrap_or(false);
+                self.state.low_lag = Some(next);
+                self.redraw();
+                self.post_action(ACTION_LATENCY_TOGGLE);
             }
             _ => {}
         }
@@ -1769,6 +1870,7 @@ pub fn render_flyout_preview_png(
         },
         bass_on: connected,
         bass_level: if connected { 3 } else { 0 },
+        low_lag: if connected { Some(!phone_audio) } else { None },
         phone_audio,
         theme: theme_cache.extract(),
     };

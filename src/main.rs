@@ -33,16 +33,15 @@ use windows_core::w;
 use bluetooth::{BtEvent, Candidate, RfcommClient};
 use flyout::{
     ACTION_ANC_HIGH, ACTION_ANC_OFF, ACTION_ANC_TRANS, ACTION_AUDIO_SWITCH,
-    ACTION_BASS_LEVEL_BASE, ACTION_BASS_TOGGLE, ACTION_FLYOUT_SHOWN, ACTION_RECONNECT,
-    FlyoutWindow,
+    ACTION_BASS_LEVEL_BASE, ACTION_BASS_TOGGLE, ACTION_FLYOUT_SHOWN, ACTION_LATENCY_TOGGLE,
+    ACTION_RECONNECT, FlyoutWindow,
 };
 use icons::TrayIcons;
 use menu::{ContextMenu, ContextMenuState};
 use protocol::{AncMode, BatteryState, MAX_BASS_LEVEL};
 use theme::ThemeCache;
 use tray::{
-    CMD_ANC_HIGH, CMD_ANC_OFF, CMD_ANC_TRANS, CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_LAT_TOGGLE,
-    CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT, CMD_SWITCH_AUDIO, TrayIcon,
+    CMD_AUTOSTART, CMD_CHOOSE_DEVICE, CMD_OPEN_PANEL, CMD_QUIT, CMD_RECONNECT, TrayIcon,
 };
 
 // Custom window messages
@@ -120,6 +119,8 @@ impl App {
 
     fn set_low_lag(&mut self, on: bool) {
         self.low_lag = Some(on);
+        self.flyout.state_mut().low_lag = Some(on);
+        self.flyout.redraw();
         self.try_send(&protocol::set_latency(on));
         unsafe {
             let _ = SetTimer(Some(self.hwnd), TIMER_DELAYED_LATENCY, 300, None);
@@ -292,6 +293,8 @@ impl App {
             protocol::RESP_LATENCY | protocol::RESP_LATENCY_ALT => {
                 if let Some(on) = protocol::parse_latency(frame) {
                     self.low_lag = Some(on);
+                    self.flyout.state_mut().low_lag = Some(on);
+                    self.flyout.redraw();
                 }
             }
             _ => {}
@@ -315,6 +318,7 @@ impl App {
         st.status = "Отключено".to_string();
         st.battery = BatteryState::default();
         st.anc = None;
+        st.low_lag = None;
         self.flyout.redraw();
     }
 
@@ -351,6 +355,10 @@ impl App {
                 self.on_disconnected();
                 self.begin_auto_connect();
             }
+            ACTION_LATENCY_TOGGLE => {
+                let next = !self.low_lag.unwrap_or(false);
+                self.set_low_lag(next);
+            }
             ACTION_FLYOUT_SHOWN => self.refresh_state(),
             a if (ACTION_BASS_LEVEL_BASE..=ACTION_BASS_LEVEL_BASE + usize::from(MAX_BASS_LEVEL))
                 .contains(&a) =>
@@ -365,14 +373,6 @@ impl App {
 
     fn handle_menu_command(&mut self, cmd: usize) {
         match cmd {
-            CMD_SWITCH_AUDIO => self.toggle_audio_channel(),
-            CMD_ANC_HIGH => self.set_anc(AncMode::AncHigh),
-            CMD_ANC_TRANS => self.set_anc(AncMode::Transparency),
-            CMD_ANC_OFF => self.set_anc(AncMode::Off),
-            CMD_LAT_TOGGLE => {
-                let next = !self.low_lag.unwrap_or(false);
-                self.set_low_lag(next);
-            }
             CMD_OPEN_PANEL => {
                 let theme = self.theme_cache.extract();
                 self.flyout.show_at_tray(theme);
@@ -405,7 +405,6 @@ impl App {
                     self.flyout.toggle_at_tray(theme);
                 } else if ev == WM_RBUTTONUP {
                     self.flyout.hide();
-                    self.phone_audio = audio::is_muted();
                     let theme = self.theme_cache.extract();
                     let name = self
                         .device
@@ -415,9 +414,6 @@ impl App {
                     self.context_menu.show_at_cursor(ContextMenuState {
                         connected: self.client.is_connected(),
                         device_name: name,
-                        phone_audio: self.phone_audio,
-                        anc: self.anc,
-                        low_lag: self.low_lag,
                         autostart: tray::is_autostart(),
                         theme,
                     });

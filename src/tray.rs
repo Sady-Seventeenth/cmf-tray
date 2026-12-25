@@ -17,11 +17,6 @@ use windows_core::w;
 pub const TRAY_ICON_ID: u32 = 1;
 
 // Context menu command IDs (used by src/menu.rs and src/main.rs)
-pub const CMD_SWITCH_AUDIO: usize = 1001;
-pub const CMD_ANC_HIGH: usize = 1002;
-pub const CMD_ANC_TRANS: usize = 1003;
-pub const CMD_ANC_OFF: usize = 1004;
-pub const CMD_LAT_TOGGLE: usize = 1005;
 pub const CMD_OPEN_PANEL: usize = 1007;
 pub const CMD_RECONNECT: usize = 1008;
 pub const CMD_CHOOSE_DEVICE: usize = 1009;
