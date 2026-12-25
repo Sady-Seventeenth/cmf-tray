@@ -397,49 +397,89 @@ pub fn write_png_file(path: &str, w: u32, h: u32, bgra_straight: &[u8]) -> Resul
     std::fs::write(path, bytes).map_err(|e| format!("write {path}: {e}"))
 }
 
-/// Downscales a 32x32 straight BGRA sprite to 16x16 using simple 2x2 box averaging.
-fn downscale_2x_bgra_straight(sp: &Sprite) -> (u32, u32, Vec<u8>) {
-    let nw = sp.w / 2;
-    let nh = sp.h / 2;
-    let mut out = vec![0u8; (nw * nh * 4) as usize];
-    for y in 0..nh {
-        for x in 0..nw {
-            let mut sum = [0u32; 4];
-            for dy in 0..2 {
-                for dx in 0..2 {
-                    let si = (((y * 2 + dy) * sp.w + (x * 2 + dx)) as usize) * 4;
-                    for c in 0..4 {
-                        sum[c] += u32::from(sp.bgra_straight[si + c]);
+/// Resamples a straight BGRA sprite to a smaller size via simple area/box averaging.
+fn downscale_box_bgra_straight(sp: &Sprite, dst_w: u32, dst_h: u32) -> (u32, u32, Vec<u8>) {
+    let mut out = vec![0u8; (dst_w * dst_h * 4) as usize];
+    for dy in 0..dst_h {
+        let sy0 = (dy * sp.h) as f32 / dst_h as f32;
+        let sy1 = ((dy + 1) * sp.h) as f32 / dst_h as f32;
+        for dx in 0..dst_w {
+            let sx0 = (dx * sp.w) as f32 / dst_w as f32;
+            let sx1 = ((dx + 1) * sp.w) as f32 / dst_w as f32;
+            let mut sum = [0.0f32; 4];
+            let mut wsum = 0.0f32;
+            for sy in sy0.floor() as u32..(sy1.ceil() as u32).min(sp.h) {
+                let wy = (sy1.min((sy + 1) as f32) - sy0.max(sy as f32)).max(0.0);
+                for sx in sx0.floor() as u32..(sx1.ceil() as u32).min(sp.w) {
+                    let wx = (sx1.min((sx + 1) as f32) - sx0.max(sx as f32)).max(0.0);
+                    let w = wx * wy;
+                    if w <= 0.0 {
+                        continue;
                     }
+                    let si = ((sy * sp.w + sx) as usize) * 4;
+                    let a = f32::from(sp.bgra_straight[si + 3]) / 255.0;
+                    sum[0] += f32::from(sp.bgra_straight[si]) * a * w;
+                    sum[1] += f32::from(sp.bgra_straight[si + 1]) * a * w;
+                    sum[2] += f32::from(sp.bgra_straight[si + 2]) * a * w;
+                    sum[3] += a * w;
+                    wsum += w;
                 }
             }
-            let di = ((y * nw + x) as usize) * 4;
-            for c in 0..4 {
-                out[di + c] = (sum[c] / 4) as u8;
+            let di = ((dy * dst_w + dx) as usize) * 4;
+            if wsum > 0.0 && sum[3] > 0.0001 {
+                let avg_a = (sum[3] / wsum).clamp(0.0, 1.0);
+                out[di] = (sum[0] / sum[3]).clamp(0.0, 255.0).round() as u8;
+                out[di + 1] = (sum[1] / sum[3]).clamp(0.0, 255.0).round() as u8;
+                out[di + 2] = (sum[2] / sum[3]).clamp(0.0, 255.0).round() as u8;
+                out[di + 3] = (avg_a * 255.0).round() as u8;
             }
         }
     }
-    (nw, nh, out)
+    (dst_w, dst_h, out)
 }
 
-/// Exports a multi-resolution PNG-compressed Windows `.ico` file from our pixel-art cat sprites.
-/// Sizes: 16x16 (portrait downscaled), 24x24 (tray connected), 32x32 (portrait 1x),
-/// 64x64 (portrait 2x), 256x256 (portrait 8x).
+/// Nearest-neighbor integer upscale centered on a square transparent canvas.
+fn scale_nearest_centered(sp: &Sprite, factor: u32, canvas: u32) -> (u32, u32, Vec<u8>) {
+    let f = factor.max(1);
+    let sw = sp.w * f;
+    let sh = sp.h * f;
+    let ox = (canvas.saturating_sub(sw)) / 2;
+    let oy = (canvas.saturating_sub(sh)) / 2;
+    let mut out = vec![0u8; (canvas * canvas * 4) as usize];
+    for y in 0..sh.min(canvas) {
+        let sy = (y / f) as usize;
+        for x in 0..sw.min(canvas) {
+            let sx = (x / f) as usize;
+            let si = (sy * sp.w as usize + sx) * 4;
+            let tx = ox + x;
+            let ty = oy + y;
+            if tx < canvas && ty < canvas {
+                let di = ((ty * canvas + tx) as usize) * 4;
+                out[di..di + 4].copy_from_slice(&sp.bgra_straight[si..si + 4]);
+            }
+        }
+    }
+    (canvas, canvas, out)
+}
+
+/// Exports a multi-resolution PNG-compressed Windows `.ico` file using the happy cat
+/// in big Nothing Headphone (1) headphones at every standard size so Explorer, shortcuts,
+/// taskbar, and system tray all display the exact same icon.
+/// Sizes: 16x16, 24x24, 48x48, 96x96, 256x256.
 pub fn export_app_ico(path: &str) -> Result<(), String> {
     let tray = tray_connected();
-    let portrait = app_icon();
 
-    let (w16, h16, px16) = downscale_2x_bgra_straight(&portrait);
+    let (w16, h16, px16) = downscale_box_bgra_straight(&tray, 16, 16);
     let (w24, h24, px24) = tray.upscale_bgra_straight(1);
-    let (w32, h32, px32) = portrait.upscale_bgra_straight(1);
-    let (w64, h64, px64) = portrait.upscale_bgra_straight(2);
-    let (w256, h256, px256) = portrait.upscale_bgra_straight(8);
+    let (w48, h48, px48) = tray.upscale_bgra_straight(2);
+    let (w96, h96, px96) = tray.upscale_bgra_straight(4);
+    let (w256, h256, px256) = scale_nearest_centered(&tray, 10, 256);
 
     let entries = [
         (w16, h16, encode_png_bytes(w16, h16, &px16)?),
         (w24, h24, encode_png_bytes(w24, h24, &px24)?),
-        (w32, h32, encode_png_bytes(w32, h32, &px32)?),
-        (w64, h64, encode_png_bytes(w64, h64, &px64)?),
+        (w48, h48, encode_png_bytes(w48, h48, &px48)?),
+        (w96, h96, encode_png_bytes(w96, h96, &px96)?),
         (w256, h256, encode_png_bytes(w256, h256, &px256)?),
     ];
 
