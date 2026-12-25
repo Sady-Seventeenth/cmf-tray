@@ -30,9 +30,9 @@ impl Default for Theme {
         Self {
             accent: [0xD7, 0x19, 0x20], // Nothing iconic red
             contrast: [0xFF, 0xFF, 0xFF],
-            card_bg: [0x16, 0x18, 0x1B, 0xEA],
-            accent_subtle: [0xD7, 0x19, 0x20, 0x33],
-            acrylic_gradient: 0xAA181616,
+            card_bg: [0x1C, 0x1A, 0x1A, 0xEE],
+            accent_subtle: [0xD7, 0x19, 0x20, 0x26],
+            acrylic_gradient: 0xB0181616,
         }
     }
 }
@@ -81,24 +81,57 @@ impl ThemeCache {
     }
 }
 
+fn relative_luminance(rgb: [u8; 3]) -> f32 {
+    let lin = |ch: u8| -> f32 {
+        let c = f32::from(ch) / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+}
+
+pub fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 fn build_theme(raw: [u8; 3]) -> Theme {
     let (h, s, v) = rgb_to_hsv(raw);
-    let accent = hsv_to_rgb(h, s.clamp(0.40, 1.0), v.clamp(0.65, 0.95));
+    let s_adj = s.clamp(0.38, 0.85);
+    let mut v_adj = v.clamp(0.60, 0.90);
+    let mut accent = hsv_to_rgb(h, s_adj, v_adj);
 
-    let lum =
-        (0.299 * f32::from(accent[0]) + 0.587 * f32::from(accent[1]) + 0.114 * f32::from(accent[2]))
-            / 255.0;
-    let contrast = if lum > 0.55 {
-        [0x14, 0x16, 0x18]
+    let dark_ink = [0x11, 0x13, 0x15];
+    let white_ink = [0xFF, 0xFF, 0xFF];
+    let contrast = if contrast_ratio(accent, dark_ink) >= contrast_ratio(accent, white_ink) {
+        dark_ink
     } else {
-        [0xFF, 0xFF, 0xFF]
+        white_ink
     };
 
-    let dark = hsv_to_rgb(h, 0.25, 0.14);
-    let card_bg = [dark[0], dark[1], dark[2], 0xEA];
-    let accent_subtle = [accent[0], accent[1], accent[2], 0x35];
+    for _ in 0..12 {
+        if contrast_ratio(accent, contrast) >= 4.5 {
+            break;
+        }
+        if contrast == dark_ink {
+            v_adj = (v_adj + 0.04).min(0.98);
+        } else {
+            v_adj = (v_adj - 0.04).max(0.32);
+        }
+        accent = hsv_to_rgb(h, s_adj, v_adj);
+    }
+
+    // Neutral graphite surface with only a whisper of the wallpaper hue
+    let dark = hsv_to_rgb(h, 0.09, 0.12);
+    let card_bg = [dark[0], dark[1], dark[2], 0xEE];
+    let accent_subtle = [accent[0], accent[1], accent[2], 0x26];
     let acrylic_gradient =
-        0xAA00_0000 | (u32::from(dark[2]) << 16) | (u32::from(dark[1]) << 8) | u32::from(dark[0]);
+        0xB000_0000 | (u32::from(dark[2]) << 16) | (u32::from(dark[1]) << 8) | u32::from(dark[0]);
 
     Theme {
         accent,
@@ -286,8 +319,31 @@ mod tests {
     #[test]
     fn build_theme_has_valid_alpha_and_acrylic() {
         let t = build_theme([0x20, 0x80, 0xFF]);
-        assert_eq!(t.card_bg[3], 0xEA);
-        assert_eq!(t.accent_subtle[3], 0x35);
-        assert_eq!(t.acrylic_gradient >> 24, 0xAA);
+        assert_eq!(t.card_bg[3], 0xEE);
+        assert_eq!(t.accent_subtle[3], 0x26);
+        assert_eq!(t.acrylic_gradient >> 24, 0xB0);
+    }
+
+    #[test]
+    fn build_theme_meets_wcag_aa_contrast() {
+        let samples = [
+            [0x51, 0xA6, 0x4D], // green
+            [0xD7, 0x19, 0x20], // red
+            [0xF5, 0xE0, 0x20], // yellow
+            [0x20, 0x80, 0xFF], // blue
+            [0x8A, 0x3F, 0xFC], // purple
+            [0x10, 0xD0, 0xE0], // cyan
+            [0x80, 0x80, 0x80], // gray
+        ];
+        for rgb in samples {
+            let t = build_theme(rgb);
+            let cr = contrast_ratio(t.accent, t.contrast);
+            assert!(
+                cr >= 4.5,
+                "contrast {cr:.2} < 4.5 for input {rgb:?} -> accent {:?} / contrast {:?}",
+                t.accent,
+                t.contrast
+            );
+        }
     }
 }

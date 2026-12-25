@@ -28,7 +28,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
+    VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW,
@@ -52,17 +53,17 @@ use crate::tray::{
 
 const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
 
-const MENU_DIP_W: f32 = 228.0;
-const MENU_PAD: f32 = 6.0;
-const ROW_H: f32 = 25.0;
-const SEP_H: f32 = 7.0;
+const MENU_DIP_W: f32 = 236.0;
+const MENU_PAD: f32 = 8.0;
+const ROW_H: f32 = 28.0;
+const SEP_H: f32 = 8.0;
 
-// Menu height sum:
-// pad(6) + status(22) + sep(7) + audio(28) + sep(7)
-// + anc(26) + gap(2) + lat(25) + sep(7)
-// + open(25) + reconnect(25) + choose(25) + sep(7)
-// + autostart(25) + quit(25) + pad(6) = 268.0
-const MENU_DIP_H: f32 = 268.0;
+// 4px grid height sum:
+// pad(8) + status(24) + sep(8) + audio(32) + sep(8)
+// + anc(28) + gap(4) + lat(28) + sep(8)
+// + open(28) + reconnect(28) + choose(28) + sep(8)
+// + autostart(28) + quit(28) + pad(8) = 304.0
+const MENU_DIP_H: f32 = 304.0;
 
 #[derive(Clone, Copy)]
 struct MenuHit {
@@ -166,7 +167,7 @@ impl MenuRenderer {
                 fmt_item: make_fmt(12.0, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 fmt_item_bold: make_fmt(12.0, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 fmt_right: make_fmt(11.0, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
-                fmt_pill: make_fmt(10.5, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER)?,
+                fmt_pill: make_fmt(11.0, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER)?,
                 _d2d: d2d,
                 _dwrite: dwrite,
                 rt,
@@ -182,6 +183,7 @@ impl MenuRenderer {
         scale: f32,
         st: &ContextMenuState,
         hover_cmd: Option<usize>,
+        kb_cmd: Option<usize>,
     ) -> Vec<MenuHit> {
         let mut hits = Vec::with_capacity(12);
         unsafe {
@@ -208,19 +210,13 @@ impl MenuRenderer {
             let b_white70 = brush(rgba_f(255, 255, 255, 0xB3)).unwrap_or_else(|| b_white.clone());
             let b_muted = brush(rgba_f(255, 255, 255, 0x66)).unwrap_or_else(|| b_white.clone());
             let b_sep = brush(rgba_f(255, 255, 255, 0x22)).unwrap_or_else(|| b_white.clone());
-            let b_border = brush(rgba_f(255, 255, 255, 0x26)).unwrap_or_else(|| b_white.clone());
-            let b_hover = brush(rgba_f(255, 255, 255, 0x18)).unwrap_or_else(|| b_white.clone());
-            let b_hover_quit = brush(rgba_f(0xE5, 0x39, 0x35, 0x45)).unwrap_or_else(|| b_white.clone());
+            let b_border = brush(rgba_f(255, 255, 255, 0x1A)).unwrap_or_else(|| b_white.clone());
+            let b_focus = brush(rgba_f(255, 255, 255, 0x99)).unwrap_or_else(|| b_white.clone());
+            let b_hover = brush(rgba_f(255, 255, 255, 0x14)).unwrap_or_else(|| b_white.clone());
+            let b_hover_quit = brush(rgba_f(0xE0, 0x52, 0x52, 0x38)).unwrap_or_else(|| b_white.clone());
             let b_inset = brush(rgba_f(0, 0, 0, 0x55)).unwrap_or_else(|| b_white.clone());
             let b_accent = brush(rgb_f(st.theme.accent)).unwrap_or_else(|| b_white.clone());
             let b_contrast = brush(rgb_f(st.theme.contrast)).unwrap_or_else(|| b_white.clone());
-            let b_subtle = brush(rgba_f(
-                st.theme.accent_subtle[0],
-                st.theme.accent_subtle[1],
-                st.theme.accent_subtle[2],
-                st.theme.accent_subtle[3],
-            ))
-            .unwrap_or_else(|| b_white.clone());
             let b_card = brush(rgba_f(
                 st.theme.card_bg[0],
                 st.theme.card_bg[1],
@@ -229,7 +225,7 @@ impl MenuRenderer {
             ))
             .unwrap_or_else(|| b_white.clone());
 
-            // Outer card
+            // Outer card (radius 12)
             let card_rr = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: 0.5,
@@ -237,8 +233,8 @@ impl MenuRenderer {
                     right: MENU_DIP_W - 0.5,
                     bottom: MENU_DIP_H - 0.5,
                 },
-                radiusX: 10.0,
-                radiusY: 10.0,
+                radiusX: 12.0,
+                radiusY: 12.0,
             };
             self.rt.FillRoundedRectangle(&card_rr, &b_card);
             self.rt.DrawRoundedRectangle(&card_rr, &b_border, 1.0, None);
@@ -246,6 +242,7 @@ impl MenuRenderer {
             let il = MENU_PAD;
             let ir = MENU_DIP_W - MENU_PAD;
             let iw = ir - il;
+            let text_x = il + 28.0; // aligned column for status + audio switch
             let mut y = MENU_PAD;
 
             let draw_sep = |cy: &mut f32| {
@@ -269,13 +266,22 @@ impl MenuRenderer {
                 self.rt.FillRoundedRectangle(&rr, br);
             };
 
-            // 1. Status header (22 DIP)
-            let dot_cx = il + 12.0;
-            let dot_cy = y + 11.0;
+            let draw_focus_rect = |l: f32, t: f32, r: f32, b: f32, rad: f32| {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F { left: l, top: t, right: r, bottom: b },
+                    radiusX: rad,
+                    radiusY: rad,
+                };
+                self.rt.DrawRoundedRectangle(&rr, &b_focus, 1.0, None);
+            };
+
+            // 1. Status header (24 DIP)
+            let dot_cx = il + 14.0;
+            let dot_cy = y + 12.0;
             let dot = D2D1_ELLIPSE {
                 point: Vector2 { X: dot_cx, Y: dot_cy },
-                radiusX: 3.2,
-                radiusY: 3.2,
+                radiusX: 3.5,
+                radiusY: 3.5,
             };
             if st.connected {
                 self.rt.FillEllipse(&dot, &b_accent);
@@ -288,10 +294,10 @@ impl MenuRenderer {
                 "Отключено"
             };
             let status_rc = D2D_RECT_F {
-                left: il + 22.0,
+                left: text_x,
                 top: y,
-                right: ir - 6.0,
-                bottom: y + 22.0,
+                right: ir - 8.0,
+                bottom: y + 24.0,
             };
             self.draw_text(
                 status_txt,
@@ -299,15 +305,16 @@ impl MenuRenderer {
                 &status_rc,
                 if st.connected { &b_white70 } else { &b_muted },
             );
-            y += 22.0;
+            y += 24.0;
             draw_sep(&mut y);
 
-            // 2. Audio source switch row with pixel-art cat sprite (28 DIP)
-            let ah = 28.0;
+            // 2. Audio source switch row with pixel-art cat sprite (32 DIP)
+            let ah = 32.0;
             if hover_cmd == Some(CMD_SWITCH_AUDIO) {
                 draw_row_bg(il, y, ir, y + ah, &b_hover);
-            } else if st.phone_audio {
-                draw_row_bg(il, y, ir, y + ah, &b_subtle);
+            }
+            if kb_cmd == Some(CMD_SWITCH_AUDIO) {
+                draw_focus_rect(il, y, ir, y + ah, 6.0);
             }
             hits.push(MenuHit {
                 l: il,
@@ -317,7 +324,8 @@ impl MenuRenderer {
                 cmd: CMD_SWITCH_AUDIO,
                 enabled: true,
             });
-            let cat_rc = sprites::rect_at((il + 6.0).round(), (y + (ah - 16.0) * 0.5).round(), 20.0, 16.0);
+            let cat_rc =
+                sprites::rect_at((il + 4.0).round(), (y + (ah - 16.0) * 0.5).round(), 20.0, 16.0);
             let bmp = if st.phone_audio {
                 &self.bmp_cat_phone
             } else {
@@ -336,17 +344,17 @@ impl MenuRenderer {
                 "Отдать звук телефону"
             };
             let sw_rc = D2D_RECT_F {
-                left: il + 32.0,
+                left: text_x,
                 top: y,
-                right: ir - 6.0,
+                right: ir - 8.0,
                 bottom: y + ah,
             };
             self.draw_text(switch_label, &self.fmt_item_bold, &sw_rc, &b_white);
             y += ah;
             draw_sep(&mut y);
 
-            // 3. Inline Noise Control pill buttons (26 DIP)
-            let anc_h = 26.0;
+            // 3. Inline Noise Control pill buttons (28 DIP, radius 8 / pill radius 6)
+            let anc_h = 28.0;
             let track_rr = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: il,
@@ -354,8 +362,8 @@ impl MenuRenderer {
                     right: ir,
                     bottom: y + anc_h,
                 },
-                radiusX: 7.0,
-                radiusY: 7.0,
+                radiusX: 8.0,
+                radiusY: 8.0,
             };
             self.rt.FillRoundedRectangle(&track_rr, &b_inset);
             let pw = (iw - 4.0) / 3.0;
@@ -379,13 +387,16 @@ impl MenuRenderer {
                 });
                 let pill_rr = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F { left: pl, top: pt, right: pr, bottom: pb },
-                    radiusX: 5.0,
-                    radiusY: 5.0,
+                    radiusX: 6.0,
+                    radiusY: 6.0,
                 };
                 if st.connected && active {
                     self.rt.FillRoundedRectangle(&pill_rr, &b_accent);
                 } else if st.connected && hover_cmd == Some(cmd) {
                     self.rt.FillRoundedRectangle(&pill_rr, &b_hover);
+                }
+                if st.connected && kb_cmd == Some(cmd) {
+                    draw_focus_rect(pl, pt, pr, pb, 6.0);
                 }
                 let text_br = if !st.connected {
                     &b_muted
@@ -396,11 +407,14 @@ impl MenuRenderer {
                 };
                 self.draw_text(label, &self.fmt_pill, &pill_rr.rect, text_br);
             }
-            y += anc_h + 2.0;
+            y += anc_h + 4.0;
 
-            // 4. Inline Low Latency toggle row (25 DIP)
+            // 4. Inline Low Latency toggle row (28 DIP)
             if st.connected && hover_cmd == Some(CMD_LAT_TOGGLE) {
                 draw_row_bg(il, y, ir, y + ROW_H, &b_hover);
+            }
+            if st.connected && kb_cmd == Some(CMD_LAT_TOGGLE) {
+                draw_focus_rect(il, y, ir, y + ROW_H, 6.0);
             }
             hits.push(MenuHit {
                 l: il,
@@ -413,7 +427,7 @@ impl MenuRenderer {
             let lat_lbl_rc = D2D_RECT_F {
                 left: il + 8.0,
                 top: y,
-                right: ir - 58.0,
+                right: ir - 60.0,
                 bottom: y + ROW_H,
             };
             self.draw_text(
@@ -432,7 +446,7 @@ impl MenuRenderer {
                 }
             };
             let lat_val_rc = D2D_RECT_F {
-                left: ir - 58.0,
+                left: ir - 60.0,
                 top: y,
                 right: ir - 8.0,
                 bottom: y + ROW_H,
@@ -441,7 +455,7 @@ impl MenuRenderer {
             y += ROW_H;
             draw_sep(&mut y);
 
-            // 5. Simple menu items
+            // 5. Simple menu items (28 DIP)
             let mut draw_item =
                 |cy: &mut f32, cmd: usize, label: &str, right_mark: Option<&str>, is_quit: bool| {
                     if hover_cmd == Some(cmd) {
@@ -452,6 +466,9 @@ impl MenuRenderer {
                             *cy + ROW_H,
                             if is_quit { &b_hover_quit } else { &b_hover },
                         );
+                    }
+                    if kb_cmd == Some(cmd) {
+                        draw_focus_rect(il, *cy, ir, *cy + ROW_H, 6.0);
                     }
                     hits.push(MenuHit {
                         l: il,
@@ -539,6 +556,7 @@ pub struct ContextMenu {
     state: ContextMenuState,
     hits: Vec<MenuHit>,
     hover_cmd: Option<usize>,
+    kb_cmd: Option<usize>,
     tracking_leave: bool,
 }
 
@@ -602,6 +620,7 @@ impl ContextMenu {
                 state,
                 hits: Vec::new(),
                 hover_cmd: None,
+                kb_cmd: None,
                 tracking_leave: false,
             });
             let ptr = Box::into_raw(boxed);
@@ -612,6 +631,7 @@ impl ContextMenu {
 
     pub fn hide(&mut self) {
         self.hover_cmd = None;
+        self.kb_cmd = None;
         self.tracking_leave = false;
         unsafe {
             if IsWindowVisible(self.hwnd).as_bool() {
@@ -623,6 +643,7 @@ impl ContextMenu {
     pub fn show_at_cursor(&mut self, state: ContextMenuState) {
         self.state = state;
         self.hover_cmd = None;
+        self.kb_cmd = None;
         self.tracking_leave = false;
         apply_acrylic(self.hwnd, self.state.theme.acrylic_gradient);
         self.position_at_cursor();
@@ -690,7 +711,15 @@ impl ContextMenu {
         };
         self.hits = self
             .renderer
-            .draw_into(dib, self.scale, &self.state, self.hover_cmd);
+            .draw_into(dib, self.scale, &self.state, self.hover_cmd, self.kb_cmd);
+    }
+
+    fn enabled_order(&self) -> Vec<usize> {
+        self.hits
+            .iter()
+            .filter(|h| h.enabled)
+            .map(|h| h.cmd)
+            .collect()
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -722,8 +751,59 @@ impl ContextMenu {
                 Some(LRESULT(0))
             }
             WM_KEYDOWN => {
-                if wparam.0 == VK_ESCAPE.0 as usize {
+                let vk = wparam.0 as u16;
+                if vk == VK_ESCAPE.0 {
                     self.hide();
+                } else if vk == VK_DOWN.0 || vk == VK_UP.0 {
+                    let order = self.enabled_order();
+                    if !order.is_empty() {
+                        let down = vk == VK_DOWN.0;
+                        let next = match self
+                            .kb_cmd
+                            .or(self.hover_cmd)
+                            .and_then(|c| order.iter().position(|&x| x == c))
+                        {
+                            Some(idx) if down => order[(idx + 1) % order.len()],
+                            Some(idx) => order[(idx + order.len() - 1) % order.len()],
+                            None if down => order[0],
+                            None => *order.last().unwrap(),
+                        };
+                        self.kb_cmd = Some(next);
+                        self.hover_cmd = None;
+                        unsafe {
+                            let _ = InvalidateRect(Some(self.hwnd), None, false);
+                        }
+                    }
+                } else if vk == VK_LEFT.0 || vk == VK_RIGHT.0 {
+                    let anc_cmds = [CMD_ANC_HIGH, CMD_ANC_TRANS, CMD_ANC_OFF];
+                    if self.state.connected {
+                        if let Some(pos) = self
+                            .kb_cmd
+                            .and_then(|c| anc_cmds.iter().position(|&x| x == c))
+                        {
+                            let next = if vk == VK_RIGHT.0 {
+                                anc_cmds[(pos + 1) % 3]
+                            } else {
+                                anc_cmds[(pos + 2) % 3]
+                            };
+                            self.kb_cmd = Some(next);
+                            unsafe {
+                                let _ = InvalidateRect(Some(self.hwnd), None, false);
+                            }
+                        }
+                    }
+                } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
+                    if let Some(cmd) = self.kb_cmd {
+                        self.hide();
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(self.owner_hwnd),
+                                self.action_msg,
+                                WPARAM(cmd),
+                                LPARAM(0),
+                            );
+                        }
+                    }
                 }
                 Some(LRESULT(0))
             }
@@ -742,8 +822,9 @@ impl ContextMenu {
                 }
                 let (x, y) = self.lparam_dip(lparam);
                 let hit = self.hit_at(x, y);
-                if hit != self.hover_cmd {
+                if hit != self.hover_cmd || self.kb_cmd.is_some() {
                     self.hover_cmd = hit;
+                    self.kb_cmd = None;
                     unsafe {
                         let _ = InvalidateRect(Some(self.hwnd), None, false);
                     }
@@ -859,7 +940,7 @@ pub fn render_menu_preview_png(out_path: &str) -> Result<(), String> {
         autostart: true,
         theme: theme_cache.extract(),
     };
-    let _ = renderer.draw_into(&dib, scale, &st, Some(CMD_OPEN_PANEL));
+    let _ = renderer.draw_into(&dib, scale, &st, Some(CMD_OPEN_PANEL), None);
 
     let slice = unsafe { std::slice::from_raw_parts(dib.bits, (w * h * 4) as usize) };
     sprites::write_png_file(out_path, w as u32, h as u32, slice)

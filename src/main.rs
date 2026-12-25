@@ -33,7 +33,8 @@ use windows_core::w;
 use bluetooth::{BtEvent, Candidate, RfcommClient};
 use flyout::{
     ACTION_ANC_HIGH, ACTION_ANC_OFF, ACTION_ANC_TRANS, ACTION_AUDIO_SWITCH,
-    ACTION_BASS_LEVEL_BASE, ACTION_BASS_TOGGLE, ACTION_FLYOUT_SHOWN, FlyoutWindow,
+    ACTION_BASS_LEVEL_BASE, ACTION_BASS_TOGGLE, ACTION_FLYOUT_SHOWN, ACTION_RECONNECT,
+    FlyoutWindow,
 };
 use icons::TrayIcons;
 use menu::{ContextMenu, ContextMenuState};
@@ -212,7 +213,8 @@ impl App {
             );
             return;
         }
-        if let Some(sel) = picker::pick_device(self.hwnd, &list) {
+        let theme = self.theme_cache.extract();
+        if let Some(sel) = picker::pick_device(self.hwnd, &list, theme) {
             self.connect_selected(sel);
         }
     }
@@ -233,6 +235,7 @@ impl App {
                     let tip = format!("CMF Tray — {}", c.name);
                     self.tray.update(self.icons.connected, &tip);
                     let st = self.flyout.state_mut();
+                    st.connected = true;
                     st.device_name = c.name;
                     st.status = "Подключено".to_string();
                     self.flyout.redraw();
@@ -241,6 +244,7 @@ impl App {
                 BtEvent::ConnectResult(Err(err)) => {
                     if let Some(name) = err.strip_prefix("not_connected:") {
                         let st = self.flyout.state_mut();
+                        st.connected = false;
                         st.device_name = name.to_string();
                         st.status = "Отключено".to_string();
                         self.flyout.redraw();
@@ -306,6 +310,7 @@ impl App {
             .map(|d| d.name.clone())
             .unwrap_or_else(|| "CMF Buds".to_string());
         let st = self.flyout.state_mut();
+        st.connected = false;
         st.device_name = name;
         st.status = "Отключено".to_string();
         st.battery = BatteryState::default();
@@ -340,6 +345,11 @@ impl App {
             ACTION_BASS_TOGGLE => {
                 self.bass_on = self.flyout.state_mut().bass_on;
                 self.try_send(&protocol::set_enhanced_bass(self.bass_on, self.bass_level));
+            }
+            ACTION_RECONNECT => {
+                self.client.disconnect();
+                self.on_disconnected();
+                self.begin_auto_connect();
             }
             ACTION_FLYOUT_SHOWN => self.refresh_state(),
             a if (ACTION_BASS_LEVEL_BASE..=ACTION_BASS_LEVEL_BASE + usize::from(MAX_BASS_LEVEL))
@@ -501,11 +511,19 @@ fn main() {
         let _ = std::fs::create_dir_all(dir);
         let p_pc = dir.join("preview_flyout_pc.png");
         let p_ph = dir.join("preview_flyout_phone.png");
+        let p_dc = dir.join("preview_flyout_disconnected.png");
         let p_menu = dir.join("preview_menu.png");
+        let p_picker = dir.join("preview_picker.png");
         let p_icons = dir.join("preview_icons.png");
-        let res = flyout::render_flyout_preview_png(p_pc.to_str().unwrap_or(""), false)
-            .and_then(|()| flyout::render_flyout_preview_png(p_ph.to_str().unwrap_or(""), true))
+        let res = flyout::render_flyout_preview_png(p_pc.to_str().unwrap_or(""), false, true)
+            .and_then(|()| {
+                flyout::render_flyout_preview_png(p_ph.to_str().unwrap_or(""), true, true)
+            })
+            .and_then(|()| {
+                flyout::render_flyout_preview_png(p_dc.to_str().unwrap_or(""), false, false)
+            })
             .and_then(|()| menu::render_menu_preview_png(p_menu.to_str().unwrap_or("")))
+            .and_then(|()| picker::render_picker_preview_png(p_picker.to_str().unwrap_or("")))
             .and_then(|()| sprites::render_icons_preview_png(p_icons.to_str().unwrap_or("")));
         if let Err(e) = res {
             eprintln!("Preview error: {e}");
